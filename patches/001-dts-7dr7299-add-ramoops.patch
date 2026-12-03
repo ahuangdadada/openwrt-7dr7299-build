@@ -1,0 +1,25 @@
+--- a/target/linux/mediatek/dts/mt7988a-tplink-tl-7dr7299-v1.dts
++++ b/target/linux/mediatek/dts/mt7988a-tplink-tl-7dr7299-v1.dts
+@@ -35,6 +35,22 @@
+ 		device_type = "memory";
+ 	};
+ 
++	reserved-memory {
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		/* 64 KiB reserved for ramoops/pstore, aligned with MT7988 U-Boot 2025.04 */
++		ramoops@42ff0000 {
++			compatible = "ramoops";
++			reg = <0 0x42ff0000 0 0x10000>;
++			record-size = <0x2000>;
++			console-size = <0x2000>;
++			pmsg-size = <0x2000>;
++			ecc-size = <0>;
++		};
++	};
++
+ 	gpio-keys {
+ 		compatible = "gpio-keys";
+ 		pinctrl-names = "default";

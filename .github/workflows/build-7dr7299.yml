@@ -1,0 +1,210 @@
+name: Build TL-7DR7299 v1 (ImmortalWrt 6.6.159 + BE7200-20260310)
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'README.md'
+      - 'scripts/backup-router.ps1'
+      - '.gitignore'
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: 'Upstream padavanonly/immortalwrt-mt798x-6.6 commit SHA or branch'
+        required: true
+        default: '07525c987cf7d91227c5223b1f8a9dac033c7580'
+      proxy_suite:
+        description: 'Proxy suite to bundle'
+        type: choice
+        default: 'passwall'
+        options:
+          - passwall
+          - homeproxy
+          - both
+          - none
+      use_be7200_20260310_fw:
+        description: 'Use MT7992 BE7200-20260310 MP firmware (recommended for WPA3/IPv6)'
+        type: boolean
+        default: true
+      enable_ramoops:
+        description: 'Add ramoops@42ff0000 reserved-memory node in 7DR7299 DTS'
+        type: boolean
+        default: true
+      publish_release:
+        description: 'Publish GitHub Release on success'
+        type: boolean
+        default: true
+
+concurrency:
+  group: build-7dr7299-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build TL-7DR7299 v1 (GSW + 6.6.159)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+
+    steps:
+      - name: Checkout customization repo
+        uses: actions/checkout@v4
+
+      - name: Resolve effective build parameters
+        id: params
+        env:
+          IN_UPSTREAM_REF: ${{ inputs.upstream_ref }}
+          IN_PROXY_SUITE: ${{ inputs.proxy_suite }}
+          IN_USE_NEW_FW: ${{ inputs.use_be7200_20260310_fw }}
+          IN_ENABLE_RAMOOPS: ${{ inputs.enable_ramoops }}
+        run: |
+          UPSTREAM_REF="${IN_UPSTREAM_REF:-07525c987cf7d91227c5223b1f8a9dac033c7580}"
+          PROXY_SUITE="${IN_PROXY_SUITE:-passwall}"
+          USE_NEW_FW="${IN_USE_NEW_FW:-true}"
+          ENABLE_RAMOOPS="${IN_ENABLE_RAMOOPS:-true}"
+          echo "UPSTREAM_REF=${UPSTREAM_REF}" >> "$GITHUB_ENV"
+          echo "PROXY_SUITE=${PROXY_SUITE}" >> "$GITHUB_ENV"
+          echo "USE_NEW_FW=${USE_NEW_FW}" >> "$GITHUB_ENV"
+          echo "ENABLE_RAMOOPS=${ENABLE_RAMOOPS}" >> "$GITHUB_ENV"
+          echo "Effective params: ref=${UPSTREAM_REF}, proxy=${PROXY_SUITE}, new_fw=${USE_NEW_FW}, ramoops=${ENABLE_RAMOOPS}"
+
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install OpenWrt/ImmortalWrt build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build p7zip \
+            p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
+            texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Clone padavanonly/immortalwrt-mt798x-6.6 at pinned ref
+        run: |
+          mkdir -p openwrt
+          git -C openwrt init
+          git -C openwrt remote add origin https://github.com/padavanonly/immortalwrt-mt798x-6.6.git
+          if [[ "${UPSTREAM_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            git -C openwrt fetch --depth=1 origin "${UPSTREAM_REF}"
+            git -C openwrt checkout --detach FETCH_HEAD
+          else
+            git -C openwrt fetch --depth=1 origin "${UPSTREAM_REF}"
+            git -C openwrt checkout -B build FETCH_HEAD
+          fi
+          echo "UPSTREAM_SHA=$(git -C openwrt rev-parse --short=8 HEAD)" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(date -u +%Y%m%d-%H%M)" >> "$GITHUB_ENV"
+
+      - name: Update and install feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply 7DR7299 patches, overlay, and defconfig
+        run: |
+          chmod +x scripts/customize.sh
+          ./scripts/customize.sh "${PWD}/openwrt"
+
+      - name: Cache dl directory
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: openwrt-dl-7dr7299-${{ hashFiles('configs/tl-7dr7299-v1.config') }}
+          restore-keys: |
+            openwrt-dl-7dr7299-
+
+      - name: Download source tarballs
+        working-directory: openwrt
+        run: |
+          env -u MAKEFLAGS make download -j$(nproc)
+          find dl -size -1024c -exec ls -l {} \;
+
+      - name: Compile firmware (strict mode, respecting mt_hwifi Makefile guards)
+        working-directory: openwrt
+        run: |
+          echo "Using $(nproc) CPU threads"
+          if ! env -u MAKEFLAGS make -j$(nproc); then
+            echo "Parallel build failed; re-running single-threaded with verbose logs..."
+            env -u MAKEFLAGS make -j1 V=s
+          fi
+
+      - name: Post-build artifact & firmware audit
+        id: audit
+        run: |
+          OUT_DIR="${PWD}/release-artifacts"
+          mkdir -p "${OUT_DIR}"
+          TARGET_DIR="${PWD}/openwrt/bin/targets/mediatek/filogic_hwifi_a73"
+          SYSUPGRADE="$(find "${TARGET_DIR}" -maxdepth 1 -name '*tplink_tl-7dr7299-v1-squashfs-sysupgrade.itb' | head -n 1)"
+          if [[ -z "${SYSUPGRADE}" || ! -f "${SYSUPGRADE}" ]]; then
+            echo "ERROR: sysupgrade.itb not found in ${TARGET_DIR}" >&2
+            ls -la "${TARGET_DIR}" || true
+            exit 1
+          fi
+
+          SIZE_BYTES="$(stat -c%s "${SYSUPGRADE}")"
+          SIZE_MIB=$(( SIZE_BYTES / 1048576 ))
+          echo "Sysupgrade image: $(basename "${SYSUPGRADE}") (${SIZE_MIB} MiB / ${SIZE_BYTES} bytes)"
+          if (( SIZE_MIB > 105 )); then
+            echo "ERROR: Image exceeds 105 MiB safety threshold for 119.5 MiB UBI partition!" >&2
+            exit 1
+          fi
+
+          if [[ "${USE_NEW_FW}" == "true" ]]; then
+            EXPECTED_SHA="8df1e82b58a64df7c693af01849a1a961f9f8a34cd3273512b771c00b8f9293f"
+            BUILT_FW="$(find "${PWD}/openwrt/build_dir" -path '*/ipkg-*/kmod-mt7992/lib/firmware/WIFI_RAM_CODE_MT7992_1_1.bin' | head -n 1)"
+            if [[ -n "${BUILT_FW}" && -f "${BUILT_FW}" ]]; then
+              ACTUAL_SHA="$(sha256sum "${BUILT_FW}" | awk '{print $1}')"
+              echo "Packaged MT7992 FW SHA256: ${ACTUAL_SHA}"
+              if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]]; then
+                echo "ERROR: Packaged MT7992 FW does not match BE7200-20260310!" >&2
+                exit 1
+              fi
+            else
+              echo "WARN: Could not locate ipkg kmod-mt7992 firmware path for hash check."
+            fi
+          fi
+
+          cp "${TARGET_DIR}"/*tplink_tl-7dr7299-v1* "${OUT_DIR}/"
+          cp "${PWD}/openwrt/.config" "${OUT_DIR}/config.buildinfo"
+          (cd "${OUT_DIR}" && sha256sum * > sha256sums.txt)
+          cat "${OUT_DIR}/sha256sums.txt"
+          echo "size_mib=${SIZE_MIB}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=7dr7299-6.6.159-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tl-7dr7299-v1-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
+          path: release-artifacts/
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name == 'push' || inputs.publish_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.audit.outputs.tag_name }}
+          name: "TL-7DR7299 v1 · 6.6.159 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
+          body: |
+            ### Build Summary
+            - **Device**: TP-Link TL-7DR7299 v1 (GSW `swconfig`, RTL8261D 10G + RTL8372N 4x2.5G/10G SFP+)
+            - **Upstream**: `padavanonly/immortalwrt-mt798x-6.6` @ `${{ env.UPSTREAM_SHA }}` (Linux `6.6.159`)
+            - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (with WTBL GTK/PMF patch `980-070` & BMC WED skip patch `070`)
+            - **Proxy Suite**: `${{ env.PROXY_SUITE }}` + AdGuardHome + DDNS-Go + WireGuard + native 10G `mtk-qos`
+            - **Stability**: Default CPUFreq `performance`, `ramoops@42ff0000` = `${{ env.ENABLE_RAMOOPS }}`, `CONFIG_DEBUG_INFO` disabled
+            - **Sysupgrade Size**: `${{ steps.audit.outputs.size_mib }} MiB`
+
+            > Flash with **Keep Settings UNCHECKED** (`sysupgrade -n`). Verify `sha256sums.txt` before flashing.
+          files: release-artifacts/*
