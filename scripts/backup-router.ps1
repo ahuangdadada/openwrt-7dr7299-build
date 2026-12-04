@@ -90,8 +90,8 @@ cat remote-sha256sums.txt
 '@
 $remoteHashes | Out-File -Encoding ascii (Join-Path $dest "remote-sha256sums.txt")
 
-Write-Host "[3/5] Downloading backup files via SCP..."
-scp -i $SshKey -o BatchMode=yes "${RouterHost}:/tmp/pre_flash_backup/*" "$dest/"
+Write-Host "[3/5] Downloading backup files via legacy SCP (-O, Dropbear compatible)..."
+scp -O -i $SshKey -o BatchMode=yes "${RouterHost}:/tmp/pre_flash_backup/*" "$dest/"
 if ($LASTEXITCODE -ne 0) {
   throw "SCP download failed with exit code $LASTEXITCODE"
 }
