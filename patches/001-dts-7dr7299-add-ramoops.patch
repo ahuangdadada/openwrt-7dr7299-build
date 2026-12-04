@@ -15,7 +15,7 @@
 +			reg = <0 0x42ff0000 0 0x10000>;
 +			record-size = <0x2000>;
 +			console-size = <0x2000>;
-+			pmsg-size = <0x2000>;
++			pmsg-size = <0>;
 +			ecc-size = <0>;
 +		};
 +	};

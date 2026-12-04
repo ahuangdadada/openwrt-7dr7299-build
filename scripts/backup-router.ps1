@@ -101,23 +101,26 @@ Invoke-RouterSh -StepName "remote-cleanup" -Script "rm -rf /tmp/pre_flash_backup
 
 Write-Host "[5/5] Verifying local vs remote SHA256 checksums..."
 $verifiedFiles = @{}
-$failed = $false
+$errors = New-Object System.Collections.Generic.List[string]
 Get-Content (Join-Path $dest "remote-sha256sums.txt") | ForEach-Object {
   if ($_ -match '^([0-9a-fA-F]{64})\s+(.+)$') {
     $expected = $Matches[1].ToLower()
     $name = $Matches[2].Trim()
     $localPath = Join-Path $dest $name
     if (-not (Test-Path $localPath)) {
-      Write-Error "Missing downloaded file: $name"
-      $failed = $true
+      $msg = "Missing downloaded file: $name"
+      Write-Warning $msg
+      $errors.Add($msg)
     } elseif ((Get-Item $localPath).Length -eq 0) {
-      Write-Error "Zero-byte backup file: $name"
-      $failed = $true
+      $msg = "Zero-byte backup file: $name"
+      Write-Warning $msg
+      $errors.Add($msg)
     } else {
       $actual = (Get-FileHash $localPath -Algorithm SHA256).Hash.ToLower()
       if ($actual -ne $expected) {
-        Write-Error "SHA256 mismatch for ${name}: expected=$expected actual=$actual"
-        $failed = $true
+        $msg = "SHA256 mismatch for ${name}: expected=$expected actual=$actual"
+        Write-Warning $msg
+        $errors.Add($msg)
       } else {
         $verifiedFiles[$name] = $actual
         Write-Host "  OK  $name ($actual)" -ForegroundColor Green
@@ -129,12 +132,13 @@ Get-Content (Join-Path $dest "remote-sha256sums.txt") | ForEach-Object {
 $required = @("sysupgrade-etc-backup.tar.gz", "mtd-Factory.bin", "mtd-fip.bin", "uci-export.txt")
 foreach ($req in $required) {
   if (-not $verifiedFiles.ContainsKey($req)) {
-    Write-Error "Mandatory backup artifact missing from SHA256 verification: $req"
-    $failed = $true
+    $msg = "Mandatory backup artifact missing from SHA256 verification: $req"
+    Write-Warning $msg
+    $errors.Add($msg)
   }
 }
 
-if ($failed -or $verifiedFiles.Count -lt $required.Count) {
-  throw "Backup integrity verification FAILED! Verified count=$($verifiedFiles.Count)"
+if ($errors.Count -gt 0 -or $verifiedFiles.Count -lt $required.Count) {
+  throw ("Backup integrity verification FAILED (verified={0}, errors={1}):`n - {2}" -f $verifiedFiles.Count, $errors.Count, ($errors -join "`n - "))
 }
 Write-Host "`nAll $($verifiedFiles.Count) backup artifacts downloaded and SHA256-verified at: $dest" -ForegroundColor Green

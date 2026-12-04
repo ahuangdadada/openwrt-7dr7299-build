@@ -14,13 +14,15 @@ required_files=(
   "package/mtk/drivers/mt_wifi7/patches/980-070-mt_wifi7-fix-wtbl-group-key-and-allgen-security.patch"
   "package/mtk/drivers/mt_wifi7/patches/980-150-mt_wifi7-harden-ipv6-mat-mldv2-and-exthdr.patch"
   "package/mtk/drivers/mt_hwifi/patches/070-mt_hwifi-skip-wed-hnat-hook-on-bmc-tx.patch"
-  "package/mtk/drivers/mt_hwifi/files/BE7200-20260310/WIFI_RAM_CODE_MT7992_1_1.bin"
   "package/mtk/drivers/mt_hwifi/Makefile"
   "package/mtk/applications/mtk-qos/Makefile"
   "package/mtk/applications/mtk-smp/files/smp.sh"
   "package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc"
   "package/mtk/applications/luci-app-turboacc-mtk/root/etc/uci-defaults/turboacc"
 )
+if [[ "${USE_NEW_FW}" == "true" ]]; then
+  required_files+=("package/mtk/drivers/mt_hwifi/files/BE7200-20260310/WIFI_RAM_CODE_MT7992_1_1.bin")
+fi
 for rel in "${required_files[@]}"; do
   if [[ ! -f "${OPENWRT_DIR}/${rel}" ]]; then
     echo "ERROR: Missing expected PR #446 file: ${rel}" >&2
@@ -46,7 +48,8 @@ for patch in \
   004-turboacc-bind-rate-30.patch \
   005-mt_hwifi-drop-testmode-fw.patch \
   006-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch \
-  007-iwinfo-mtk-fast-l1profile-and-mtd-le.patch; do
+  007-iwinfo-mtk-fast-l1profile-and-mtd-le.patch \
+  008-mt_hwifi-harden-wsys-and-wed-mcu-bounds.patch; do
   echo "Applying ${patch} ..."
   git apply --check "${REPO_ROOT}/patches/${patch}"
   git apply "${REPO_ROOT}/patches/${patch}"
@@ -59,7 +62,7 @@ if [[ -d "${REPO_ROOT}/files" ]]; then
   cp -a "${REPO_ROOT}/files/." "${OPENWRT_DIR}/files/"
   find "${OPENWRT_DIR}/files" -type d -exec chmod 0755 {} +
   find "${OPENWRT_DIR}/files" -type f -exec chmod 0644 {} +
-  for exec_dir in etc/init.d usr/sbin sbin usr/bin; do
+  for exec_dir in etc/init.d etc/uci-defaults usr/sbin sbin usr/bin; do
     if [[ -d "${OPENWRT_DIR}/files/${exec_dir}" ]]; then
       find "${OPENWRT_DIR}/files/${exec_dir}" -type f -exec chmod 0755 {} +
     fi
@@ -163,6 +166,8 @@ test -f package/mtk/drivers/mt_wifi7/patches/990-mt_wifi7-harden-all-sta-unsolic
   echo "ERROR: mt_wifi7 990 UniEventAllSta bounds patch missing!" >&2; exit 1; }
 test -f package/network/utils/iwinfo/patches/123-iwinfo-mtk-fast-l1profile-and-mtd-le.patch || {
   echo "ERROR: iwinfo 123 fast-l1profile/MTD-LE patch missing!" >&2; exit 1; }
+test -f package/mtk/drivers/mt_hwifi/patches/140-mt_hwifi-harden-wsys-and-wed-mcu-bounds.patch || {
+  echo "ERROR: mt_hwifi 140 wsys/wed bounds patch missing!" >&2; exit 1; }
 
-echo "Pre-build V4 configuration & patch audit PASSED."
+echo "Pre-build V5 configuration & patch audit PASSED."
 popd >/dev/null

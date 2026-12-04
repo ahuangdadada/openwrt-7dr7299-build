@@ -1,0 +1,58 @@
+diff --git a/package/mtk/drivers/mt_hwifi/patches/140-mt_hwifi-harden-wsys-and-wed-mcu-bounds.patch b/package/mtk/drivers/mt_hwifi/patches/140-mt_hwifi-harden-wsys-and-wed-mcu-bounds.patch
+new file mode 100644
+index 0000000..614326b
+--- /dev/null
++++ b/package/mtk/drivers/mt_hwifi/patches/140-mt_hwifi-harden-wsys-and-wed-mcu-bounds.patch
+@@ -0,0 +1,52 @@
++From: openwrt-7dr7299-build <local@7dr7299>
++Subject: [PATCH] mt_hwifi: guard NULL sys_idx in wsys MLD alloc and WO TXD skb bounds
++
++1. wlan_hwifi/wsys.c (mtk_wsys_mld_sta_entry_alloc): check entry->sys_idx != NULL
++   before dereferencing entry->sys_idx->idx when mtk_wsys_mld_sta_entry_idr_entry_get()
++   returns NULL.
++2. wlan_hwifi/bus/mtk_wed.c (_wed_tx_mcu_queue): require pskb_may_pull(skb, sizeof(*wo_txd))
++   before reading wo_txd fields and verify wo_txd->len <= skb->len after skb_pull().
++---
++diff --git a/wlan_hwifi/bus/mtk_wed.c b/wlan_hwifi/bus/mtk_wed.c
++index 3abb94f..30669b7 100644
++--- a/wlan_hwifi/bus/mtk_wed.c
+++++ b/wlan_hwifi/bus/mtk_wed.c
++@@ -1060,10 +1060,15 @@ _wed_tx_mcu_queue(void *hw, struct sk_buff *skb)
++ {
++ 	struct wed_trans *trans = to_wed_trans(hw);
++ 	struct warp_msg_cmd cmd = {0};
++-	struct wo_txd *wo_txd = (struct wo_txd *) skb->data;
+++	struct wo_txd *wo_txd;
++ 	u32 wed_idx;
++ 	void *msg;
++ 
+++	if (!skb || !pskb_may_pull(skb, sizeof(*wo_txd)))
+++		return -EINVAL;
+++
+++	wo_txd = (struct wo_txd *) skb->data;
+++
++ 	mtk_dbg(MTK_BUS, "%s(): cmd %d, len %d\n", __func__,
++ 		wo_txd->cmd_id, wo_txd->len);
++ 
++@@ -1076,6 +1081,8 @@ _wed_tx_mcu_queue(void *hw, struct sk_buff *skb)
++ 		return -EINVAL;
++ 
++ 	msg = skb_pull(skb, sizeof(*wo_txd));
+++	if (wo_txd->len > skb->len)
+++		return -EINVAL;
++ 	cmd.param.cmd_id = wo_txd->cmd_id;
++ 	cmd.param.to_id = MODULE_ID_WO;
++ 	cmd.param.wait_type = WARP_MSG_WAIT_TYPE_RSP_STATUS;
++diff --git a/wlan_hwifi/wsys.c b/wlan_hwifi/wsys.c
++index b17b867..c7438fd 100644
++--- a/wlan_hwifi/wsys.c
+++++ b/wlan_hwifi/wsys.c
++@@ -748,7 +748,7 @@ mtk_wsys_mld_sta_entry_alloc(struct mtk_hw_dev *dev, u32 mld_sta_idx,
++ 	else
++ 		memcpy(entry, old_entry, sizeof(struct mtk_mld_sta_entry));
++ 
++-	if (entry->sys_idx->idx != mld_sta_idx) {
+++	if (!entry->sys_idx || entry->sys_idx->idx != mld_sta_idx) {
++ 		ret = -ENXIO;
++ 		goto err2;
++ 	}

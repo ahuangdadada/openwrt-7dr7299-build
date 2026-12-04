@@ -148,8 +148,8 @@ jobs:
         run: |
           echo "Using $(nproc) CPU threads"
           if ! env -u MAKEFLAGS make -j$(nproc); then
-            echo "Parallel build failed; re-running single-threaded with verbose logs..."
-            env -u MAKEFLAGS make -j1 V=s
+            echo "Parallel build failed; re-running single-threaded (30m cap) with verbose logs..."
+            timeout 30m env -u MAKEFLAGS make -j1 V=s
           fi
 
       - name: Post-build artifact & rootfs firmware audit
@@ -199,47 +199,53 @@ jobs:
             fi
           fi
 
-          # Verify runtime boot-override & V4 stability fixes landed in rootfs
+          # Verify runtime boot-override & V5 stability fixes landed in rootfs/build_dir (pipe-free to avoid SIGPIPE)
           grep -q "option governor0 'performance'" "${ROOTFS_DIR}/etc/config/cpufreq"
           grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" "${ROOTFS_DIR}/etc/config/turboacc"
           grep -q "option tcpcca 'bbr'" "${ROOTFS_DIR}/etc/config/turboacc"
           grep -q "packet_steering='1'" "${ROOTFS_DIR}/etc/uci-defaults/zzz-7dr7299-rps"
           grep -Fq '^[0-9]+:$' "${ROOTFS_DIR}/sbin/smp.sh"
-          strings "${ROOTFS_DIR}"/lib/modules/*/mt_wifi.ko | grep -q 'entry stride mismatch'
-          echo "Rootfs runtime-lock & V4 mt_wifi/smp checks PASSED."
+          grep -aqF 'entry stride mismatch' "${ROOTFS_DIR}"/lib/modules/*/mt_wifi.ko
+          IWINFO_UTILS="$(find "${PWD}/openwrt/build_dir" -path '*/libiwinfo*/iwinfo_utils.c' | head -n 1)"
+          WSYS_SRC="$(find "${PWD}/openwrt/build_dir" -path '*/wlan_hwifi/wsys.c' | head -n 1)"
+          test -n "${IWINFO_UTILS}" && grep -q '0x7992' "${IWINFO_UTILS}"
+          test -n "${WSYS_SRC}" && grep -Fq '!entry->sys_idx' "${WSYS_SRC}"
+          echo "Rootfs runtime-lock & V5 mt_wifi7/mt_hwifi/iwinfo/smp checks PASSED."
 
           cp "${TARGET_DIR}"/*tplink_tl-7dr7299-v1* "${OUT_DIR}/"
           cp "${PWD}/openwrt/.config" "${OUT_DIR}/config.buildinfo"
           (cd "${OUT_DIR}" && sha256sum * > sha256sums.txt)
           cat "${OUT_DIR}/sha256sums.txt"
           echo "size_mib=${SIZE_MIB}" >> "$GITHUB_OUTPUT"
-          echo "tag_name=7dr7299-6.6.159-v4-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=7dr7299-6.6.159-v5-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tl-7dr7299-v1-v4-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
+          name: tl-7dr7299-v1-v5-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
           path: release-artifacts/
           retention-days: 30
 
       - name: Publish GitHub Release
         if: ${{ github.event_name == 'push' || inputs.publish_release }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ steps.audit.outputs.tag_name }}
-          name: "TL-7DR7299 v1 · 6.6.159 V4 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
+          name: "TL-7DR7299 v1 · 6.6.159 V5 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
           body: |
-            ### Build Summary (V4 · Multi-STA mt_wifi7 Panic Fix + SMP IRQ Fix)
+            ### Build Summary (V5 · Full mt_wifi7/mt_hwifi Event Hardening + LuCI Fast iwinfo + SMP Fix)
             - **Device**: TP-Link TL-7DR7299 v1 (GSW `swconfig`, RTL8261D 10G + RTL8372N 4x2.5G/10G SFP+)
             - **Upstream**: `padavanonly/immortalwrt-mt798x-6.6` @ `${{ env.UPSTREAM_SHA }}` (Linux `6.6.159`)
             - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (rootfs SHA256 verified, `TESTMODE` stripped, WTBL GTK/PMF `980-070` & BMC WED skip `070`)
-            - **V4 Critical Fixes**:
-              - `mt_wifi7` (`990-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch`): fixed softirq kernel panic in `UniEventAllStaUnsolicitHandler` / `uni_event_parse_all_sta_*` when >=2 wireless clients associate by validating TLV/payload length, entry stride, and `VALID_UCAST_ENTRY_WCID()` before `entry_get()`.
-              - `iwinfo` (`123-iwinfo-mtk-fast-l1profile-and-mtd-le.patch`): fixed 5.2s LuCI `getWirelessDevices` stall (16 MiB SPI-NAND `Factory` `MAP_LOCKED` reads per refresh) by checking `/etc/wireless/l1profile.dat` first and matching ARM64 little-endian MTK EEPROM magic (`0x7992` etc.).
+            - **V4/V5 Critical Fixes**:
+              - `mt_wifi7` (`006` / `990`): hardened `UniEventAllStaUnsolicitHandler` (multi-STA softirq panic fix), `UniEventPerStaUnsolicitHandler`, `UniEventStaRecUnsolicitHandler`, `UniEventPSSyncHandler`, `UniEventMldUnsolicitHandler`, `uni_event_rro_del_chk`, `uni_event_mlr_fsm_update`, `UniEventGBand256QamProbeResult`, and `UniEventGetRuRaInfo` against length underflow, TID/WCID out-of-bounds, and stride mismatch.
+              - `mt_hwifi` (`008` / `140`): guarded NULL `entry->sys_idx` dereference in `mtk_wsys_mld_sta_entry_alloc()` and added `pskb_may_pull()` / `wo_txd->len` bounds checks in `_wed_tx_mcu_queue()`.
+              - `iwinfo` (`007` / `123`): fixed 5.2s LuCI `getWirelessDevices` stall (16 MiB SPI-NAND `Factory` `MAP_LOCKED` reads per refresh) by checking `/etc/wireless/l1profile.dat` first and matching ARM64 little-endian MTK EEPROM magic (`0x7992` etc.).
               - `mtk-smp` (`003`): fixed `get_virtual_irq()` `awk` regex (`^[0-9]+:$`) so 4-core IRQ pinning activates cleanly on boot.
+              - `ramoops` (`001`): set `pmsg-size = <0>` to reclaim +8 KiB for kernel crash `dmesg` slots (avoids `-ENOSPC`).
             - **Proxy & DNS**: `${{ env.PROXY_SUITE }}` (`Sing-box` single-core) + `dnsmasq-full` (`nftset`) + AdGuardHome + DDNS-Go + WireGuard + WOL + native 10G `mtk-qos`
             - **Boot-Lock & Tuning**: `cpufreq=performance`, `turboacc bind_rate=30 + tcpcca=bbr`, `packet_steering=1`, `nf_conntrack_max=131072`, `ramoops@42ff0000` = `${{ env.ENABLE_RAMOOPS }}`
             - **Sysupgrade Size**: `${{ steps.audit.outputs.size_mib }} MiB`
 
-            > Upgrading from V3 (`6.6.159`) can keep settings; upgrading from `6.6.94` must use `sysupgrade -n`. Verify `sha256sums.txt` before flashing.
+            > Upgrading from V3/V4 (`6.6.159`) can keep settings; upgrading from `6.6.94` must use `sysupgrade -n`. Verify `sha256sums.txt` before flashing.
           files: release-artifacts/*

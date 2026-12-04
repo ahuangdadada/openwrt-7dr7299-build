@@ -1,8 +1,8 @@
-# TP-Link TL-7DR7299 v1 · ImmortalWrt 6.6.159 定制云编译项目 (V3 · ~50 MiB 精简版)
+# TP-Link TL-7DR7299 v1 · ImmortalWrt 6.6.159 定制云编译项目 (V5 · ~50 MiB 全量加固版)
 
-基于 `padavanonly/immortalwrt-mt798x-6.6` **PR #446（`07525c98`，Linux `6.6.159`，`mediatek/filogic_hwifi_a73`）**，针对 **TP-Link TL-7DR7299 v1**（MT7988A + MT7992 + RTL8372N GSW + RTL8261D 10G）做的精简稳定构建，并修复了首启动 `cpufreq`/`turboacc`/`packet_steering` 静默覆盖等全部 P0 隐患。
+基于 `padavanonly/immortalwrt-mt798x-6.6` **PR #446（`07525c98`，Linux `6.6.159`，`mediatek/filogic_hwifi_a73`）**，针对 **TP-Link TL-7DR7299 v1**（MT7988A + MT7992 + RTL8372N GSW + RTL8261D 10G）做的精简稳定构建，并补齐了首启动防覆盖、`mt_wifi7`/`mt_hwifi` 固件事件越界防护及 `iwinfo` LuCI 5.2 秒闪存阻塞修复。
 
-## V3 核心定制与优化
+## V5 核心定制与修复
 
 1. **WPA3 + 无线 IPv6 根因修复**
    - 继承 PR #446 的 `980-070`（修复 `fill_uni_cmd_wtbl_key_info_struc_v2()` 在开 PMF/WPA3 时丢弃 `WTBL 257` GTK 组播密钥的根因）、`070`（BMC 广播/组播跳过 WED 硬件路径）和 `980-150`（IPv6 MAT/MLDv2 加固）；
@@ -11,7 +11,10 @@
    - `files/etc/config/cpufreq` + 补丁 `002`：内核与 `cpufreq` 服务双重锁定 `performance`（阻止 `S15cpufreq` 切回 `schedutil`），并关闭 `CONFIG_DEBUG_INFO` / `BTF`、锁死 `CONFIG_KERNEL_DEBUG_FS=y`；
    - 补丁 `004`：同时修改 `turboacc` 默认配置与 `uci-defaults/turboacc`，锁死 `bind_rate='30'` + `tcpcca='bbr'`（阻止首启动降级回 `5` 及 `S90turboacc` 回退 `cubic`）；
    - 补丁 `003` + `files/etc/uci-defaults/zzz-7dr7299-rps`：覆盖 `num_of_wifi=0/1/2` 全分支将中断均衡拆分（`eth_rx0`→CPU0、`mt7992-wed + eth_rx1`→CPU1、`eth_tx + eth_rx2`→CPU2、`eth_rx3 + USB`→CPU3），并锁定 `packet_steering='1'` 防止 `99-default-settings` 设 `'2'` 绕过每核 RPS 隔离；
-   - 补丁 `001`：补齐 DTS `ramoops@42ff0000`（64 KiB，与 U-Boot 2025.04 字节对齐）；`99-7dr7299-tuning.conf` 设 `nf_conntrack_max=131072`。
+   - 补丁 `001`：补齐 DTS `ramoops@42ff0000`（64 KiB，`pmsg-size = <0>` 为 `dmesg` 多留 8 KiB，避免 `-ENOSPC`）；`99-7dr7299-tuning.conf` 设 `nf_conntrack_max=131072`。
+   - 补丁 `006`（`mt_wifi7`）：修复 `UniEventAllStaUnsolicitHandler` 多无线客户端 softirq 崩溃，并同步加固 `UniEventPerStaUnsolicitHandler`、`UniEventStaRecUnsolicitHandler`、`UniEventPSSyncHandler`、`UniEventMldUnsolicitHandler`、`uni_event_rro_del_chk` 等多处长度下溢与 WCID/TID 越界风险；
+   - 补丁 `007`（`iwinfo`）：`mtk_get_hardware_id()` 优先读 `l1profile.dat` 并修复 ARM64 小端序 `Factory` MTD 魔数（`0x7992` 等），解决 LuCI 每次刷新读 16 MiB SPI-NAND 导致卡顿 5.2 秒的问题；
+   - 补丁 `008`（`mt_hwifi`）：修复 `mtk_wsys_mld_sta_entry_alloc()` 未判空 `entry->sys_idx` 与 `_wed_tx_mcu_queue()` 缺少 `pskb_may_pull`/`wo_txd->len` 校验。
 3. **精简至 ~50 MiB（满速 10G/2.5G + 原生 `mtk-qos` + 刚需服务）**
    - 网口采用最稳的 **方案 A（`rtl837x-gsw` `swconfig` + `rtl8261d` 10G PHY）**，保留完整 HNAT + WED + 原生 10G 硬件 **`mtk-qos`**；
    - 官方 ImmortalWrt 24.10 源内置：**`dnsmasq-full` (`nftset`)**、**AdGuardHome**、**PassWall（`Sing-box` 单核全协议 + Geodata/Geoview，去掉重复的 `Xray` 省 ~9 MiB；Actions 仍可切 `homeproxy`）**、**DDNS-Go**、**WireGuard**、**WOL**；
