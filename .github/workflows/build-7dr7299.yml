@@ -38,7 +38,7 @@ on:
 
 concurrency:
   group: build-7dr7299-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -235,6 +235,7 @@ jobs:
             - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (rootfs SHA256 verified, `TESTMODE` stripped, WTBL GTK/PMF `980-070` & BMC WED skip `070`)
             - **V4 Critical Fixes**:
               - `mt_wifi7` (`990-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch`): fixed softirq kernel panic in `UniEventAllStaUnsolicitHandler` / `uni_event_parse_all_sta_*` when >=2 wireless clients associate by validating TLV/payload length, entry stride, and `VALID_UCAST_ENTRY_WCID()` before `entry_get()`.
+              - `iwinfo` (`123-iwinfo-mtk-fast-l1profile-and-mtd-le.patch`): fixed 5.2s LuCI `getWirelessDevices` stall (16 MiB SPI-NAND `Factory` `MAP_LOCKED` reads per refresh) by checking `/etc/wireless/l1profile.dat` first and matching ARM64 little-endian MTK EEPROM magic (`0x7992` etc.).
               - `mtk-smp` (`003`): fixed `get_virtual_irq()` `awk` regex (`^[0-9]+:$`) so 4-core IRQ pinning activates cleanly on boot.
             - **Proxy & DNS**: `${{ env.PROXY_SUITE }}` (`Sing-box` single-core) + `dnsmasq-full` (`nftset`) + AdGuardHome + DDNS-Go + WireGuard + WOL + native 10G `mtk-qos`
             - **Boot-Lock & Tuning**: `cpufreq=performance`, `turboacc bind_rate=30 + tcpcca=bbr`, `packet_steering=1`, `nf_conntrack_max=131072`, `ramoops@42ff0000` = `${{ env.ENABLE_RAMOOPS }}`

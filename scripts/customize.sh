@@ -45,7 +45,8 @@ for patch in \
   003-mtk-smp-7dr7299-irq-balance.patch \
   004-turboacc-bind-rate-30.patch \
   005-mt_hwifi-drop-testmode-fw.patch \
-  006-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch; do
+  006-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch \
+  007-iwinfo-mtk-fast-l1profile-and-mtd-le.patch; do
   echo "Applying ${patch} ..."
   git apply --check "${REPO_ROOT}/patches/${patch}"
   git apply "${REPO_ROOT}/patches/${patch}"
@@ -160,6 +161,8 @@ grep -Fq 'rm -f $(1)/lib/firmware/WIFI_RAM_CODE_MT7992_1_1_TESTMODE.bin' package
   echo "ERROR: mt_hwifi TESTMODE firmware drop patch missing!" >&2; exit 1; }
 test -f package/mtk/drivers/mt_wifi7/patches/990-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch || {
   echo "ERROR: mt_wifi7 990 UniEventAllSta bounds patch missing!" >&2; exit 1; }
+test -f package/network/utils/iwinfo/patches/123-iwinfo-mtk-fast-l1profile-and-mtd-le.patch || {
+  echo "ERROR: iwinfo 123 fast-l1profile/MTD-LE patch missing!" >&2; exit 1; }
 
 echo "Pre-build V4 configuration & patch audit PASSED."
 popd >/dev/null

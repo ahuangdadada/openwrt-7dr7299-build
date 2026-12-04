@@ -1,0 +1,53 @@
+diff --git a/package/network/utils/iwinfo/patches/123-iwinfo-mtk-fast-l1profile-and-mtd-le.patch b/package/network/utils/iwinfo/patches/123-iwinfo-mtk-fast-l1profile-and-mtd-le.patch
+new file mode 100644
+index 0000000..a72e44a
+--- /dev/null
++++ b/package/network/utils/iwinfo/patches/123-iwinfo-mtk-fast-l1profile-and-mtd-le.patch
+@@ -0,0 +1,47 @@
++From: openwrt-7dr7299-build <local@7dr7299>
++Subject: [PATCH] iwinfo: mtk: prefer l1profile and match little-endian MTK MTD ident
++
++On ARM64 little-endian MT7992 devices (e.g. TL-7DR7299 v1), the 4 MiB Factory
++MTD partition begins with bytes 92 79, which reads as 0x7992 rather than 0x9279.
++After patch 110 removed the early return in iwinfo_hardware_id_from_mtd(), every
++iwinfo info call fell through to mmap(..., 4 MiB, MAP_LOCKED) reading the entire
++SPI-NAND Factory partition (~1.3s per call, ~5.2s per LuCI getWirelessDevices).
++
++1. Check /etc/wireless/l1profile.dat first in mtk_get_hardware_id() (sub-ms,
++   zero NAND I/O) before falling back to MTD.
++2. Accept both little-endian (0x7992/0x7990/0x7993/0x7996/0x7981/0x7986) and
++   big-endian MTK EEPROM magic values in iwinfo_hardware_id_from_mtd().
++---
++diff --git a/iwinfo_mtk.c b/iwinfo_mtk.c
++index 59e93d9..126cab0 100644
++--- a/iwinfo_mtk.c
+++++ b/iwinfo_mtk.c
++@@ -2269,9 +2269,9 @@ static int mtk_get_hardware_id(const char *dev, char *buf)
++ 
++ 	memset(id, 0, sizeof(*id));
++ 
++-	ret = iwinfo_hardware_id_from_mtd(id);
+++	ret = mtk_get_hardware_id_from_l1profile(id);
++ 	if (ret != 0)
++-		ret = mtk_get_hardware_id_from_l1profile(id);
+++		ret = iwinfo_hardware_id_from_mtd(id);
++ 
++ 	return ret;
++ }
++--- a/iwinfo_utils.c
+++++ b/iwinfo_utils.c
++@@ -376,8 +376,12 @@
++ 	ident_len = read(fd, &ident, sizeof(ident));
++ 	if (ident_len == (ssize_t)sizeof(ident))
++ 	{
++-		if (ident == 0x9279 || ident == 0x9079
++-			|| ident == 0x8179 || ident == 0x8679)
+++		if (ident == 0x9279 || ident == 0x7992
+++			|| ident == 0x9079 || ident == 0x7990
+++			|| ident == 0x9379 || ident == 0x7993
+++			|| ident == 0x9679 || ident == 0x7996
+++			|| ident == 0x8179 || ident == 0x7981
+++			|| ident == 0x8679 || ident == 0x7986)
++ 		{
++ 			if ((ident & 0xff) == 0x79)
++ 				id->device_id = (ident >> 8) | (ident & 0x00ff) << 8;
