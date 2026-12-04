@@ -44,7 +44,8 @@ for patch in \
   002-kernel-6.6-performance-no-debug.patch \
   003-mtk-smp-7dr7299-irq-balance.patch \
   004-turboacc-bind-rate-30.patch \
-  005-mt_hwifi-drop-testmode-fw.patch; do
+  005-mt_hwifi-drop-testmode-fw.patch \
+  006-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch; do
   echo "Applying ${patch} ..."
   git apply --check "${REPO_ROOT}/patches/${patch}"
   git apply "${REPO_ROOT}/patches/${patch}"
@@ -146,6 +147,8 @@ grep -q "packet_steering='1'" "${OPENWRT_DIR}/files/etc/uci-defaults/zzz-7dr7299
   echo "ERROR: files/etc/uci-defaults/zzz-7dr7299-rps missing!" >&2; exit 1; }
 grep -c 'CPU1_AFFINITY="\$wifi1_irq \$eth_rx1"' package/mtk/applications/mtk-smp/files/smp.sh | grep -q '^3$' || {
   echo "ERROR: mtk-smp IRQ balance patch must cover num_of_wifi=0/1/2 (expected 3 matches)!" >&2; exit 1; }
+grep -Fq '^[0-9]+:$' package/mtk/applications/mtk-smp/files/smp.sh || {
+  echo "ERROR: mtk-smp get_virtual_irq colon regex fix missing!" >&2; exit 1; }
 grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc || {
   echo "ERROR: turboacc config bind_rate=30 missing!" >&2; exit 1; }
 grep -q "option tcpcca 'bbr'" package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc || {
@@ -155,6 +158,8 @@ if grep -q 'cur_bind_rate.*=.*"30"' package/mtk/applications/luci-app-turboacc-m
 fi
 grep -Fq 'rm -f $(1)/lib/firmware/WIFI_RAM_CODE_MT7992_1_1_TESTMODE.bin' package/mtk/drivers/mt_hwifi/Makefile || {
   echo "ERROR: mt_hwifi TESTMODE firmware drop patch missing!" >&2; exit 1; }
+test -f package/mtk/drivers/mt_wifi7/patches/990-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch || {
+  echo "ERROR: mt_wifi7 990 UniEventAllSta bounds patch missing!" >&2; exit 1; }
 
-echo "Pre-build V3 configuration & patch audit PASSED."
+echo "Pre-build V4 configuration & patch audit PASSED."
 popd >/dev/null

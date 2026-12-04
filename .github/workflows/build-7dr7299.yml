@@ -199,24 +199,26 @@ jobs:
             fi
           fi
 
-          # Verify runtime boot-override fixes landed in rootfs
+          # Verify runtime boot-override & V4 stability fixes landed in rootfs
           grep -q "option governor0 'performance'" "${ROOTFS_DIR}/etc/config/cpufreq"
           grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" "${ROOTFS_DIR}/etc/config/turboacc"
           grep -q "option tcpcca 'bbr'" "${ROOTFS_DIR}/etc/config/turboacc"
           grep -q "packet_steering='1'" "${ROOTFS_DIR}/etc/uci-defaults/zzz-7dr7299-rps"
-          echo "Rootfs runtime-lock checks (cpufreq/turboacc/bbr/rps) PASSED."
+          grep -Fq '^[0-9]+:$' "${ROOTFS_DIR}/sbin/smp.sh"
+          strings "${ROOTFS_DIR}"/lib/modules/*/mt_wifi.ko | grep -q 'entry stride mismatch'
+          echo "Rootfs runtime-lock & V4 mt_wifi/smp checks PASSED."
 
           cp "${TARGET_DIR}"/*tplink_tl-7dr7299-v1* "${OUT_DIR}/"
           cp "${PWD}/openwrt/.config" "${OUT_DIR}/config.buildinfo"
           (cd "${OUT_DIR}" && sha256sum * > sha256sums.txt)
           cat "${OUT_DIR}/sha256sums.txt"
           echo "size_mib=${SIZE_MIB}" >> "$GITHUB_OUTPUT"
-          echo "tag_name=7dr7299-6.6.159-v3-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=7dr7299-6.6.159-v4-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tl-7dr7299-v1-v3-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
+          name: tl-7dr7299-v1-v4-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
           path: release-artifacts/
           retention-days: 30
 
@@ -225,19 +227,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.audit.outputs.tag_name }}
-          name: "TL-7DR7299 v1 · 6.6.159 V3 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
+          name: "TL-7DR7299 v1 · 6.6.159 V4 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
           body: |
-            ### Build Summary (V3 · Lean ~50 MiB + All P0/P1 Boot-Lock Fixes)
+            ### Build Summary (V4 · Multi-STA mt_wifi7 Panic Fix + SMP IRQ Fix)
             - **Device**: TP-Link TL-7DR7299 v1 (GSW `swconfig`, RTL8261D 10G + RTL8372N 4x2.5G/10G SFP+)
             - **Upstream**: `padavanonly/immortalwrt-mt798x-6.6` @ `${{ env.UPSTREAM_SHA }}` (Linux `6.6.159`)
             - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (rootfs SHA256 verified, `TESTMODE` stripped, WTBL GTK/PMF `980-070` & BMC WED skip `070`)
+            - **V4 Critical Fixes**:
+              - `mt_wifi7` (`990-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch`): fixed softirq kernel panic in `UniEventAllStaUnsolicitHandler` / `uni_event_parse_all_sta_*` when >=2 wireless clients associate by validating TLV/payload length, entry stride, and `VALID_UCAST_ENTRY_WCID()` before `entry_get()`.
+              - `mtk-smp` (`003`): fixed `get_virtual_irq()` `awk` regex (`^[0-9]+:$`) so 4-core IRQ pinning activates cleanly on boot.
             - **Proxy & DNS**: `${{ env.PROXY_SUITE }}` (`Sing-box` single-core) + `dnsmasq-full` (`nftset`) + AdGuardHome + DDNS-Go + WireGuard + WOL + native 10G `mtk-qos`
-            - **Boot-Lock & Tuning Fixes (V3)**:
-              - `cpufreq` locked to `performance` (`files/etc/config/cpufreq` + kernel default)
-              - `turboacc` locked to `bind_rate='30'` + `tcpcca='bbr'` (including `uci-defaults/turboacc` fix)
-              - `mtk-smp` IRQ split (`eth_rx0`→CPU0 / `mt7992-wed+eth_rx1`→CPU1 / `eth_tx+eth_rx2`→CPU2 / `eth_rx3+USB`→CPU3) across `num_of_wifi=0/1/2` + `zzz-7dr7299-rps` (`packet_steering='1'`)
-              - `nf_conntrack_max=131072`, `ramoops@42ff0000` = `${{ env.ENABLE_RAMOOPS }}`, `CONFIG_KERNEL_DEBUG_FS=y`, `CONFIG_DEBUG_INFO` disabled
+            - **Boot-Lock & Tuning**: `cpufreq=performance`, `turboacc bind_rate=30 + tcpcca=bbr`, `packet_steering=1`, `nf_conntrack_max=131072`, `ramoops@42ff0000` = `${{ env.ENABLE_RAMOOPS }}`
             - **Sysupgrade Size**: `${{ steps.audit.outputs.size_mib }} MiB`
 
-            > Flash with **Keep Settings UNCHECKED** (`sysupgrade -n`). Verify `sha256sums.txt` before flashing.
+            > Upgrading from V3 (`6.6.159`) can keep settings; upgrading from `6.6.94` must use `sysupgrade -n`. Verify `sha256sums.txt` before flashing.
           files: release-artifacts/*
