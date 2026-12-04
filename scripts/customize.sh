@@ -7,7 +7,7 @@ PROXY_SUITE="${PROXY_SUITE:-passwall}"
 USE_NEW_FW="${USE_NEW_FW:-true}"
 ENABLE_RAMOOPS="${ENABLE_RAMOOPS:-true}"
 
-echo "=== [1/5] Verify required PR #446 WPA3/IPv6/FW assets ==="
+echo "=== [1/5] Verify required PR #446 WPA3/IPv6/FW/SMP assets ==="
 required_files=(
   "target/linux/mediatek/dts/mt7988a-tplink-tl-7dr7299-v1.dts"
   "target/linux/mediatek/filogic_hwifi_a73/config-6.6"
@@ -16,6 +16,8 @@ required_files=(
   "package/mtk/drivers/mt_hwifi/patches/070-mt_hwifi-skip-wed-hnat-hook-on-bmc-tx.patch"
   "package/mtk/drivers/mt_hwifi/files/BE7200-20260310/WIFI_RAM_CODE_MT7992_1_1.bin"
   "package/mtk/applications/mtk-qos/Makefile"
+  "package/mtk/applications/mtk-smp/files/smp.sh"
+  "package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc"
 )
 for rel in "${required_files[@]}"; do
   if [[ ! -f "${OPENWRT_DIR}/${rel}" ]]; then
@@ -36,9 +38,14 @@ else
   echo "Skipping ramoops DTS patch (ENABLE_RAMOOPS=false)."
 fi
 
-echo "Applying 002-kernel-6.6-performance-no-debug.patch ..."
-git apply --check "${REPO_ROOT}/patches/002-kernel-6.6-performance-no-debug.patch"
-git apply "${REPO_ROOT}/patches/002-kernel-6.6-performance-no-debug.patch"
+for patch in \
+  002-kernel-6.6-performance-no-debug.patch \
+  003-mtk-smp-7dr7299-irq-balance.patch \
+  004-turboacc-bind-rate-30.patch; do
+  echo "Applying ${patch} ..."
+  git apply --check "${REPO_ROOT}/patches/${patch}"
+  git apply "${REPO_ROOT}/patches/${patch}"
+done
 
 echo "=== [3/5] Install custom rootfs overlay (umask 022) ==="
 if [[ -d "${REPO_ROOT}/files" ]]; then
@@ -90,23 +97,26 @@ esac
 
 env -u MAKEFLAGS make defconfig
 
-echo "=== [5/5] Fail-fast audit of resolved .config & kernel config ==="
-grep -q '^CONFIG_TARGET_mediatek_filogic_hwifi_a73_DEVICE_tplink_tl-7dr7299-v1=y$' .config || {
-  echo "ERROR: Device tplink_tl-7dr7299-v1 not selected after defconfig!" >&2
+echo "=== [5/5] Fail-fast audit of resolved .config & patched files ==="
+must_have_config=(
+  '^CONFIG_TARGET_mediatek_filogic_hwifi_a73_DEVICE_tplink_tl-7dr7299-v1=y$'
+  '^CONFIG_KERNEL_DEBUG_FS=y$'
+  '^CONFIG_PACKAGE_dnsmasq-full=y$'
+  '^CONFIG_PACKAGE_dnsmasq_full_nftset=y$'
+  '^CONFIG_PACKAGE_mtk-qos=y$'
+  '^CONFIG_PACKAGE_adguardhome=y$'
+  '^CONFIG_PACKAGE_luci-app-ddns-go=y$'
+)
+for pat in "${must_have_config[@]}"; do
+  grep -q "${pat}" .config || {
+    echo "ERROR: Required .config line missing after defconfig: ${pat}" >&2
+    exit 1
+  }
+done
+if grep -q '^CONFIG_PACKAGE_dnsmasq=y$' .config; then
+  echo "ERROR: Minimal dnsmasq is still enabled alongside dnsmasq-full!" >&2
   exit 1
-}
-grep -q '^CONFIG_PACKAGE_mtk-qos=y$' .config || {
-  echo "ERROR: mtk-qos not selected after defconfig!" >&2
-  exit 1
-}
-grep -q '^CONFIG_PACKAGE_adguardhome=y$' .config || {
-  echo "ERROR: adguardhome not selected after defconfig!" >&2
-  exit 1
-}
-grep -q '^CONFIG_PACKAGE_luci-app-ddns-go=y$' .config || {
-  echo "ERROR: luci-app-ddns-go not selected after defconfig!" >&2
-  exit 1
-}
+fi
 if [[ "${USE_NEW_FW}" == "true" ]]; then
   grep -q '^CONFIG_MTK_HWIFI_FW_BE7200=y$' .config && grep -q '^CONFIG_MTK_HWIFI_FW_BE7200_20260310=y$' .config || {
     echo "ERROR: BE7200-20260310 firmware option dropped by defconfig!" >&2
@@ -119,6 +129,14 @@ grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y$' target/linux/mediatek/filo
 }
 grep -q '^# CONFIG_DEBUG_INFO is not set$' target/linux/mediatek/filogic_hwifi_a73/config-6.6 || {
   echo "ERROR: Kernel DEBUG_INFO is still enabled!" >&2
+  exit 1
+}
+grep -q 'CPU1_AFFINITY="\$wifi1_irq \$eth_rx1"' package/mtk/applications/mtk-smp/files/smp.sh || {
+  echo "ERROR: mtk-smp IRQ balance patch not reflected in smp.sh!" >&2
+  exit 1
+}
+grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc || {
+  echo "ERROR: turboacc bind_rate=30 patch not reflected!" >&2
   exit 1
 }
 

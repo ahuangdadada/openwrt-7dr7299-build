@@ -118,12 +118,15 @@ jobs:
           chmod +x scripts/customize.sh
           ./scripts/customize.sh "${PWD}/openwrt"
 
-      - name: Cache dl directory
+      - name: Cache dl and ccache directories
         uses: actions/cache@v4
         with:
-          path: openwrt/dl
-          key: openwrt-dl-7dr7299-${{ hashFiles('configs/tl-7dr7299-v1.config') }}
+          path: |
+            openwrt/dl
+            openwrt/.ccache
+          key: openwrt-v2-7dr7299-${{ hashFiles('configs/tl-7dr7299-v1.config', 'patches/*.patch') }}
           restore-keys: |
+            openwrt-v2-7dr7299-
             openwrt-dl-7dr7299-
 
       - name: Download source tarballs
@@ -164,16 +167,16 @@ jobs:
 
           if [[ "${USE_NEW_FW}" == "true" ]]; then
             EXPECTED_SHA="8df1e82b58a64df7c693af01849a1a961f9f8a34cd3273512b771c00b8f9293f"
-            BUILT_FW="$(find "${PWD}/openwrt/build_dir" -path '*/ipkg-*/kmod-mt7992/lib/firmware/WIFI_RAM_CODE_MT7992_1_1.bin' | head -n 1)"
-            if [[ -n "${BUILT_FW}" && -f "${BUILT_FW}" ]]; then
-              ACTUAL_SHA="$(sha256sum "${BUILT_FW}" | awk '{print $1}')"
-              echo "Packaged MT7992 FW SHA256: ${ACTUAL_SHA}"
-              if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]]; then
-                echo "ERROR: Packaged MT7992 FW does not match BE7200-20260310!" >&2
-                exit 1
-              fi
-            else
-              echo "WARN: Could not locate ipkg kmod-mt7992 firmware path for hash check."
+            BUILT_FW="$(find "${PWD}/openwrt/staging_dir" "${PWD}/openwrt/build_dir" -path '*/lib/firmware/WIFI_RAM_CODE_MT7992_1_1.bin' | head -n 1)"
+            if [[ -z "${BUILT_FW}" || ! -f "${BUILT_FW}" ]]; then
+              echo "ERROR: Could not locate packaged WIFI_RAM_CODE_MT7992_1_1.bin for mandatory SHA256 audit!" >&2
+              exit 1
+            fi
+            ACTUAL_SHA="$(sha256sum "${BUILT_FW}" | awk '{print $1}')"
+            echo "Packaged MT7992 FW (${BUILT_FW}) SHA256: ${ACTUAL_SHA}"
+            if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]]; then
+              echo "ERROR: Packaged MT7992 FW does not match BE7200-20260310!" >&2
+              exit 1
             fi
           fi
 
@@ -201,9 +204,9 @@ jobs:
             ### Build Summary
             - **Device**: TP-Link TL-7DR7299 v1 (GSW `swconfig`, RTL8261D 10G + RTL8372N 4x2.5G/10G SFP+)
             - **Upstream**: `padavanonly/immortalwrt-mt798x-6.6` @ `${{ env.UPSTREAM_SHA }}` (Linux `6.6.159`)
-            - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (with WTBL GTK/PMF patch `980-070` & BMC WED skip patch `070`)
-            - **Proxy Suite**: `${{ env.PROXY_SUITE }}` + AdGuardHome + DDNS-Go + WireGuard + native 10G `mtk-qos`
-            - **Stability**: Default CPUFreq `performance`, `ramoops@42ff0000` = `${{ env.ENABLE_RAMOOPS }}`, `CONFIG_DEBUG_INFO` disabled
+            - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (SHA256 verified, WTBL GTK/PMF `980-070` & BMC WED skip `070`)
+            - **Proxy & DNS**: `${{ env.PROXY_SUITE }}` + `dnsmasq-full` (`nftset`) + AdGuardHome + DDNS-Go + WireGuard + native 10G `mtk-qos`
+            - **Tuning & Stability**: Default CPUFreq `performance`, `ramoops@42ff0000` = `${{ env.ENABLE_RAMOOPS }}`, `mtk-smp` IRQ split (`eth_rx0`→CPU0 / `mt7992-wed`→CPU1), `turboacc` `bind_rate=30`, `nf_conntrack_max=65536`, `CONFIG_KERNEL_DEBUG_FS=y`, `CONFIG_DEBUG_INFO` disabled
             - **Sysupgrade Size**: `${{ steps.audit.outputs.size_mib }} MiB`
 
             > Flash with **Keep Settings UNCHECKED** (`sysupgrade -n`). Verify `sha256sums.txt` before flashing.

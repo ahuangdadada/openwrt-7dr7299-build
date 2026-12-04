@@ -1,0 +1,29 @@
+--- a/package/mtk/applications/mtk-smp/files/smp.sh
++++ b/package/mtk/applications/mtk-smp/files/smp.sh
+@@ -142,20 +142,20 @@
+ 		CPU2_RPS="$ethif1 $ethif2 $ethif3"
+ 		CPU3_RPS="$ethif1 $ethif2 $ethif3"
+ 	elif [ "$num_of_wifi" = "1" ]; then
+-		CPU0_AFFINITY="$wifi1_irq $eth_rx0"
+-		CPU1_AFFINITY="$wifi2_irq $eth_rx1"
++		CPU0_AFFINITY="$eth_rx0"
++		CPU1_AFFINITY="$wifi1_irq $eth_rx1"
+ 		CPU2_AFFINITY="$eth_tx $eth_rx2"
+-		CPU3_AFFINITY="$eth_rx3 $usb_irq"
++		CPU3_AFFINITY="$wifi2_irq $eth_rx3 $usb_irq"
+ 
+ 		CPU0_RPS="                $wifi1 $wifi1_apcli0"
+ 		CPU1_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi1_apcli0"
+ 		CPU2_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi1_apcli0"
+ 		CPU3_RPS="$ethif1 $ethif2 $ethif3"
+ 	elif [ "$num_of_wifi" = "2" ]; then
+-		CPU0_AFFINITY="$wifi1_irq $eth_rx0"
+-		CPU1_AFFINITY="$wifi2_irq $eth_rx1"
++		CPU0_AFFINITY="$eth_rx0"
++		CPU1_AFFINITY="$wifi1_irq $eth_rx1"
+ 		CPU2_AFFINITY="$eth_tx $eth_rx2"
+-		CPU3_AFFINITY="$eth_rx3 $usb_irq"
++		CPU3_AFFINITY="$wifi2_irq $eth_rx3 $usb_irq"
+ 
+ 		CPU0_RPS="                $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
+ 		CPU1_RPS="$ethif1 $ethif2 $ethif3  $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"

@@ -10,11 +10,13 @@
 2. **更稳更干净的 6.6.159 精简固件**
    - `patches/002-kernel-6.6-performance-no-debug.patch`：将默认 CPU 调频固化为 `performance`（规避 `schedutil` 高频跳频硬重启隐患，保留 100°C 被动温控），关闭 `CONFIG_DEBUG_INFO`；
    - `patches/001-dts-7dr7299-add-ramoops.patch`：在 7DR7299 DTS 补齐 `ramoops@42ff0000`（64 KiB，与 U-Boot 2025.04 对齐），确保崩溃日志落入 `/sys/fs/pstore/`；
+   - `patches/003-mtk-smp-7dr7299-irq-balance.patch`：拆分 MT7988 单卡 MT7992 中断亲和性（`eth_rx0` → CPU0，`mt7992-wed` → CPU1，`eth_tx` → CPU2，`eth_rx3/USB` → CPU3），解决默认全挤 CPU0 的问题；
+   - `patches/004-turboacc-bind-rate-30.patch`：将默认 HNAT `bind_rate` 调为 `30`（与 PassWall/DNS 短连接更友好），并固化 `nf_conntrack_max=65536` 与 `CONFIG_KERNEL_DEBUG_FS=y`；
    - 剔除 Docker、5G 蜂窝、UPnP、Coremark、464xlat/ds-lite/vxlan 等冗余组件。
 3. **满速 10G/2.5G + 原生 `mtk-qos` + 常用服务**
    - 网口采用最稳的 **方案 A（`rtl837x-gsw` `swconfig` + `rtl8261d` 10G PHY）**，保留完整 HNAT + WED；
    - 内置原生 **10G 硬件 `mtk-qos`**（NETSYS v3 PCE+PPE+QDMA+WED，不关 HNAT）；
-   - 官方 ImmortalWrt 24.10 源直接编入：**AdGuardHome**、**PassWall（Xray + Sing-box，可在 Actions 页面切换 HomeProxy）**、**DDNS-Go**、**WireGuard**、**WOL**、**TTYD**。
+   - 官方 ImmortalWrt 24.10 源直接编入：**`dnsmasq-full` (`nftset`)**、**AdGuardHome**、**PassWall（Xray + Sing-box，可在 Actions 页面切换 HomeProxy）**、**DDNS-Go**、**WireGuard**、**WOL**、**TTYD**。
 
 ---
 
@@ -74,9 +76,11 @@ strings /lib/firmware/WIFI_RAM_CODE_MT7992_1_1.bin | grep 20260310
 iwpriv rai0 show wtbl=257                                 # 期望: KID!=0, CIPHER_PGTK=4 (不再卡在 0)
 # 在无线终端测试 IPv4 ARP、IPv6 网关连通性与 mDNS/隔空投送
 
-# 3. 核验 10G/2.5G 链路、HNAT 与 mtk-qos
+# 3. 核验 10G/2.5G 链路、HNAT、IRQ 均衡与 mtk-qos
 ethtool eth1 | grep -E "Speed|Link"
 ethtool eth2 | grep -E "Speed|Link"
+cat /proc/interrupts | grep -iE "15100000|mt7992|wed"     # 期望: eth_rx0 在 CPU0，mt7992-wed 在 CPU1
 cat /sys/kernel/debug/hnat/hook_toggle                    # 期望: 1
 /etc/init.d/mtk_qos status
+dnsmasq --version | grep -i nftset                        # 期望: 含 nftset 支持
 ```

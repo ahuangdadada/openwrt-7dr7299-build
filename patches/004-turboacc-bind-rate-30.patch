@@ -1,0 +1,10 @@
+--- a/package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc
++++ b/package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc
+@@ -2,6 +2,6 @@
+ 	option fastpath 'mediatek_hnat'
+ 	option fastpath_mh_eth_hnat '1'
+ 	option fastpath_mh_eth_hnat_v6 '1'
+-	option fastpath_mh_eth_hnat_bind_rate '5'
++	option fastpath_mh_eth_hnat_bind_rate '30'
+ 	option fastpath_mh_sw_fallback '1'
+ 	option fullcone '1'
