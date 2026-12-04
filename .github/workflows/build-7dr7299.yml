@@ -45,7 +45,7 @@ permissions:
 
 jobs:
   build:
-    name: Build TL-7DR7299 v1 (GSW + 6.6.159)
+    name: Build TL-7DR7299 v1 (GSW + 6.6.159 Lean ~50M)
     runs-on: ubuntu-24.04
     timeout-minutes: 300
 
@@ -118,16 +118,24 @@ jobs:
           chmod +x scripts/customize.sh
           ./scripts/customize.sh "${PWD}/openwrt"
 
-      - name: Cache dl and ccache directories
+      - name: Cache dl directory
         uses: actions/cache@v4
         with:
-          path: |
-            openwrt/dl
-            openwrt/.ccache
-          key: openwrt-v2-7dr7299-${{ hashFiles('configs/tl-7dr7299-v1.config', 'patches/*.patch') }}
+          path: openwrt/dl
+          key: openwrt-dl-${{ env.UPSTREAM_SHA }}-${{ env.PROXY_SUITE }}-${{ hashFiles('configs/tl-7dr7299-v1.config') }}
           restore-keys: |
+            openwrt-dl-${{ env.UPSTREAM_SHA }}-
             openwrt-v2-7dr7299-
             openwrt-dl-7dr7299-
+
+      - name: Cache ccache directory
+        uses: actions/cache@v4
+        with:
+          path: openwrt/.ccache
+          key: openwrt-ccache-${{ env.UPSTREAM_SHA }}-${{ hashFiles('configs/tl-7dr7299-v1.config', 'patches/*.patch') }}
+          restore-keys: |
+            openwrt-ccache-${{ env.UPSTREAM_SHA }}-
+            openwrt-v2-7dr7299-
 
       - name: Download source tarballs
         working-directory: openwrt
@@ -144,7 +152,7 @@ jobs:
             env -u MAKEFLAGS make -j1 V=s
           fi
 
-      - name: Post-build artifact & firmware audit
+      - name: Post-build artifact & rootfs firmware audit
         id: audit
         run: |
           OUT_DIR="${PWD}/release-artifacts"
@@ -158,39 +166,57 @@ jobs:
           fi
 
           SIZE_BYTES="$(stat -c%s "${SYSUPGRADE}")"
-          SIZE_MIB=$(( SIZE_BYTES / 1048576 ))
+          SIZE_MIB="$(awk -v b="${SIZE_BYTES}" 'BEGIN { printf "%.2f", b / 1048576 }')"
           echo "Sysupgrade image: $(basename "${SYSUPGRADE}") (${SIZE_MIB} MiB / ${SIZE_BYTES} bytes)"
-          if (( SIZE_MIB > 105 )); then
-            echo "ERROR: Image exceeds 105 MiB safety threshold for 119.5 MiB UBI partition!" >&2
+          # 115.75 MiB usable UBI -> cap image at 90 MiB (94371840 bytes) to keep >= 25 MiB /overlay
+          if (( SIZE_BYTES > 94371840 )); then
+            echo "ERROR: Image exceeds 90 MiB (94371840 bytes) safety ceiling for 115.75 MiB usable UBI!" >&2
+            exit 1
+          fi
+
+          ROOTFS_DIR="$(find "${PWD}/openwrt/build_dir" -maxdepth 2 -type d -name 'root-mediatek' | head -n 1)"
+          if [[ -z "${ROOTFS_DIR}" || ! -d "${ROOTFS_DIR}" ]]; then
+            echo "ERROR: Could not locate root-mediatek staging rootfs for mandatory audit!" >&2
             exit 1
           fi
 
           if [[ "${USE_NEW_FW}" == "true" ]]; then
             EXPECTED_SHA="8df1e82b58a64df7c693af01849a1a961f9f8a34cd3273512b771c00b8f9293f"
-            BUILT_FW="$(find "${PWD}/openwrt/staging_dir" "${PWD}/openwrt/build_dir" -path '*/lib/firmware/WIFI_RAM_CODE_MT7992_1_1.bin' | head -n 1)"
-            if [[ -z "${BUILT_FW}" || ! -f "${BUILT_FW}" ]]; then
-              echo "ERROR: Could not locate packaged WIFI_RAM_CODE_MT7992_1_1.bin for mandatory SHA256 audit!" >&2
+            BUILT_FW="${ROOTFS_DIR}/lib/firmware/WIFI_RAM_CODE_MT7992_1_1.bin"
+            if [[ ! -f "${BUILT_FW}" ]]; then
+              echo "ERROR: Rootfs missing ${BUILT_FW}!" >&2
               exit 1
             fi
             ACTUAL_SHA="$(sha256sum "${BUILT_FW}" | awk '{print $1}')"
-            echo "Packaged MT7992 FW (${BUILT_FW}) SHA256: ${ACTUAL_SHA}"
+            echo "Rootfs MT7992 FW (${BUILT_FW}) SHA256: ${ACTUAL_SHA}"
             if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]]; then
-              echo "ERROR: Packaged MT7992 FW does not match BE7200-20260310!" >&2
+              echo "ERROR: Rootfs MT7992 FW does not match BE7200-20260310!" >&2
+              exit 1
+            fi
+            if [[ -f "${ROOTFS_DIR}/lib/firmware/WIFI_RAM_CODE_MT7992_1_1_TESTMODE.bin" ]]; then
+              echo "ERROR: TESTMODE firmware was not stripped from rootfs!" >&2
               exit 1
             fi
           fi
+
+          # Verify runtime boot-override fixes landed in rootfs
+          grep -q "option governor0 'performance'" "${ROOTFS_DIR}/etc/config/cpufreq"
+          grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" "${ROOTFS_DIR}/etc/config/turboacc"
+          grep -q "option tcpcca 'bbr'" "${ROOTFS_DIR}/etc/config/turboacc"
+          grep -q "packet_steering='1'" "${ROOTFS_DIR}/etc/uci-defaults/zzz-7dr7299-rps"
+          echo "Rootfs runtime-lock checks (cpufreq/turboacc/bbr/rps) PASSED."
 
           cp "${TARGET_DIR}"/*tplink_tl-7dr7299-v1* "${OUT_DIR}/"
           cp "${PWD}/openwrt/.config" "${OUT_DIR}/config.buildinfo"
           (cd "${OUT_DIR}" && sha256sum * > sha256sums.txt)
           cat "${OUT_DIR}/sha256sums.txt"
           echo "size_mib=${SIZE_MIB}" >> "$GITHUB_OUTPUT"
-          echo "tag_name=7dr7299-6.6.159-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=7dr7299-6.6.159-v3-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tl-7dr7299-v1-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
+          name: tl-7dr7299-v1-v3-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
           path: release-artifacts/
           retention-days: 30
 
@@ -199,14 +225,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.audit.outputs.tag_name }}
-          name: "TL-7DR7299 v1 · 6.6.159 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
+          name: "TL-7DR7299 v1 · 6.6.159 V3 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
           body: |
-            ### Build Summary
+            ### Build Summary (V3 · Lean ~50 MiB + All P0/P1 Boot-Lock Fixes)
             - **Device**: TP-Link TL-7DR7299 v1 (GSW `swconfig`, RTL8261D 10G + RTL8372N 4x2.5G/10G SFP+)
             - **Upstream**: `padavanonly/immortalwrt-mt798x-6.6` @ `${{ env.UPSTREAM_SHA }}` (Linux `6.6.159`)
-            - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (SHA256 verified, WTBL GTK/PMF `980-070` & BMC WED skip `070`)
-            - **Proxy & DNS**: `${{ env.PROXY_SUITE }}` + `dnsmasq-full` (`nftset`) + AdGuardHome + DDNS-Go + WireGuard + native 10G `mtk-qos`
-            - **Tuning & Stability**: Default CPUFreq `performance`, `ramoops@42ff0000` = `${{ env.ENABLE_RAMOOPS }}`, `mtk-smp` IRQ split (`eth_rx0`→CPU0 / `mt7992-wed`→CPU1), `turboacc` `bind_rate=30`, `nf_conntrack_max=65536`, `CONFIG_KERNEL_DEBUG_FS=y`, `CONFIG_DEBUG_INFO` disabled
+            - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (rootfs SHA256 verified, `TESTMODE` stripped, WTBL GTK/PMF `980-070` & BMC WED skip `070`)
+            - **Proxy & DNS**: `${{ env.PROXY_SUITE }}` (`Sing-box` single-core) + `dnsmasq-full` (`nftset`) + AdGuardHome + DDNS-Go + WireGuard + WOL + native 10G `mtk-qos`
+            - **Boot-Lock & Tuning Fixes (V3)**:
+              - `cpufreq` locked to `performance` (`files/etc/config/cpufreq` + kernel default)
+              - `turboacc` locked to `bind_rate='30'` + `tcpcca='bbr'` (including `uci-defaults/turboacc` fix)
+              - `mtk-smp` IRQ split (`eth_rx0`→CPU0 / `mt7992-wed+eth_rx1`→CPU1 / `eth_tx+eth_rx2`→CPU2 / `eth_rx3+USB`→CPU3) across `num_of_wifi=0/1/2` + `zzz-7dr7299-rps` (`packet_steering='1'`)
+              - `nf_conntrack_max=131072`, `ramoops@42ff0000` = `${{ env.ENABLE_RAMOOPS }}`, `CONFIG_KERNEL_DEBUG_FS=y`, `CONFIG_DEBUG_INFO` disabled
             - **Sysupgrade Size**: `${{ steps.audit.outputs.size_mib }} MiB`
 
             > Flash with **Keep Settings UNCHECKED** (`sysupgrade -n`). Verify `sha256sums.txt` before flashing.

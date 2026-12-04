@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs after 99-default-settings (ASCII 'z' > '9'):
+# Keep packet_steering='1' so mtk-smp applies per-core CPU0_RPS..CPU3_RPS
+# instead of packet_steering='2' forcing 0xf onto CPU0.
+
+uci -q set network.@globals[0].packet_steering='1'
+uci -q commit network
+
+if uci -q get system.@imm_init[0] >/dev/null 2>&1; then
+	uci -q set system.@imm_init[0].packet_steering='1'
+	uci -q set system.@imm_init[0].packet_steering_all_cpus='1'
+	uci -q commit system
+fi
+
+exit 0

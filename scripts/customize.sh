@@ -7,7 +7,7 @@ PROXY_SUITE="${PROXY_SUITE:-passwall}"
 USE_NEW_FW="${USE_NEW_FW:-true}"
 ENABLE_RAMOOPS="${ENABLE_RAMOOPS:-true}"
 
-echo "=== [1/5] Verify required PR #446 WPA3/IPv6/FW/SMP assets ==="
+echo "=== [1/5] Verify required PR #446 WPA3/IPv6/FW/SMP/TurboACC assets ==="
 required_files=(
   "target/linux/mediatek/dts/mt7988a-tplink-tl-7dr7299-v1.dts"
   "target/linux/mediatek/filogic_hwifi_a73/config-6.6"
@@ -15,9 +15,11 @@ required_files=(
   "package/mtk/drivers/mt_wifi7/patches/980-150-mt_wifi7-harden-ipv6-mat-mldv2-and-exthdr.patch"
   "package/mtk/drivers/mt_hwifi/patches/070-mt_hwifi-skip-wed-hnat-hook-on-bmc-tx.patch"
   "package/mtk/drivers/mt_hwifi/files/BE7200-20260310/WIFI_RAM_CODE_MT7992_1_1.bin"
+  "package/mtk/drivers/mt_hwifi/Makefile"
   "package/mtk/applications/mtk-qos/Makefile"
   "package/mtk/applications/mtk-smp/files/smp.sh"
   "package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc"
+  "package/mtk/applications/luci-app-turboacc-mtk/root/etc/uci-defaults/turboacc"
 )
 for rel in "${required_files[@]}"; do
   if [[ ! -f "${OPENWRT_DIR}/${rel}" ]]; then
@@ -41,7 +43,8 @@ fi
 for patch in \
   002-kernel-6.6-performance-no-debug.patch \
   003-mtk-smp-7dr7299-irq-balance.patch \
-  004-turboacc-bind-rate-30.patch; do
+  004-turboacc-bind-rate-30.patch \
+  005-mt_hwifi-drop-testmode-fw.patch; do
   echo "Applying ${patch} ..."
   git apply --check "${REPO_ROOT}/patches/${patch}"
   git apply "${REPO_ROOT}/patches/${patch}"
@@ -54,31 +57,40 @@ if [[ -d "${REPO_ROOT}/files" ]]; then
   cp -a "${REPO_ROOT}/files/." "${OPENWRT_DIR}/files/"
   find "${OPENWRT_DIR}/files" -type d -exec chmod 0755 {} +
   find "${OPENWRT_DIR}/files" -type f -exec chmod 0644 {} +
+  for exec_dir in etc/init.d usr/sbin sbin usr/bin; do
+    if [[ -d "${OPENWRT_DIR}/files/${exec_dir}" ]]; then
+      find "${OPENWRT_DIR}/files/${exec_dir}" -type f -exec chmod 0755 {} +
+    fi
+  done
 fi
 
 echo "=== [4/5] Prepare .config (PROXY_SUITE=${PROXY_SUITE}, USE_NEW_FW=${USE_NEW_FW}) ==="
 cp "${REPO_ROOT}/configs/tl-7dr7299-v1.config" "${OPENWRT_DIR}/.config"
 
 if [[ "${USE_NEW_FW}" != "true" ]]; then
-  sed -i 's/^CONFIG_MTK_HWIFI_FW_BE7200=y/# CONFIG_MTK_HWIFI_FW_BE7200 is not set/' .config
-  sed -i 's/^CONFIG_MTK_HWIFI_FW_BE7200_20260310=y/# CONFIG_MTK_HWIFI_FW_BE7200_20260310 is not set/' .config
+  sed -i 's/^CONFIG_MTK_HWIFI_FW_BE7200=y$/# CONFIG_MTK_HWIFI_FW_BE7200 is not set/' .config
+  sed -i 's/^CONFIG_MTK_HWIFI_FW_BE7200_20260310=y$/# CONFIG_MTK_HWIFI_FW_BE7200_20260310 is not set/' .config
 fi
+
+disable_passwall() {
+  sed -i 's/^CONFIG_PACKAGE_luci-app-passwall\(.*\)=y$/# CONFIG_PACKAGE_luci-app-passwall\1 is not set/' .config
+  sed -i 's/^CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y$/# CONFIG_PACKAGE_luci-i18n-passwall-zh-cn is not set/' .config
+}
 
 case "${PROXY_SUITE}" in
   passwall)
-    echo "Proxy suite: PassWall (Xray + Sing-box)"
+    echo "Proxy suite: PassWall (Sing-box single-core)"
     ;;
   homeproxy)
-    echo "Proxy suite: HomeProxy (Sing-box)"
-    sed -i 's/^CONFIG_PACKAGE_luci-app-passwall/# CONFIG_PACKAGE_luci-app-passwall/' .config
-    sed -i 's/^CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y/# CONFIG_PACKAGE_luci-i18n-passwall-zh-cn is not set/' .config
+    echo "Proxy suite: HomeProxy (Sing-box native)"
+    disable_passwall
     cat >> .config <<'EOF'
 CONFIG_PACKAGE_luci-app-homeproxy=y
 CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=y
 EOF
     ;;
   both)
-    echo "Proxy suite: PassWall + HomeProxy"
+    echo "Proxy suite: PassWall (Sing-box) + HomeProxy"
     cat >> .config <<'EOF'
 CONFIG_PACKAGE_luci-app-homeproxy=y
 CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=y
@@ -86,8 +98,7 @@ EOF
     ;;
   none)
     echo "Proxy suite: None"
-    sed -i 's/^CONFIG_PACKAGE_luci-app-passwall/# CONFIG_PACKAGE_luci-app-passwall/' .config
-    sed -i 's/^CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y/# CONFIG_PACKAGE_luci-i18n-passwall-zh-cn is not set/' .config
+    disable_passwall
     ;;
   *)
     echo "ERROR: Unsupported PROXY_SUITE=${PROXY_SUITE}" >&2
@@ -97,7 +108,7 @@ esac
 
 env -u MAKEFLAGS make defconfig
 
-echo "=== [5/5] Fail-fast audit of resolved .config & patched files ==="
+echo "=== [5/5] Fail-fast audit of resolved .config, overlays & patched files ==="
 must_have_config=(
   '^CONFIG_TARGET_mediatek_filogic_hwifi_a73_DEVICE_tplink_tl-7dr7299-v1=y$'
   '^CONFIG_KERNEL_DEBUG_FS=y$'
@@ -123,22 +134,27 @@ if [[ "${USE_NEW_FW}" == "true" ]]; then
     exit 1
   }
 fi
-grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y$' target/linux/mediatek/filogic_hwifi_a73/config-6.6 || {
-  echo "ERROR: Kernel CPUFreq default governor is not performance!" >&2
-  exit 1
-}
-grep -q '^# CONFIG_DEBUG_INFO is not set$' target/linux/mediatek/filogic_hwifi_a73/config-6.6 || {
-  echo "ERROR: Kernel DEBUG_INFO is still enabled!" >&2
-  exit 1
-}
-grep -q 'CPU1_AFFINITY="\$wifi1_irq \$eth_rx1"' package/mtk/applications/mtk-smp/files/smp.sh || {
-  echo "ERROR: mtk-smp IRQ balance patch not reflected in smp.sh!" >&2
-  exit 1
-}
-grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc || {
-  echo "ERROR: turboacc bind_rate=30 patch not reflected!" >&2
-  exit 1
-}
 
-echo "Pre-build configuration audit PASSED."
+# Verify kernel, smp, turboacc, and rootfs overlay fixes
+grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y$' target/linux/mediatek/filogic_hwifi_a73/config-6.6 || {
+  echo "ERROR: Kernel CPUFreq default governor is not performance!" >&2; exit 1; }
+grep -q '^# CONFIG_DEBUG_INFO is not set$' target/linux/mediatek/filogic_hwifi_a73/config-6.6 || {
+  echo "ERROR: Kernel DEBUG_INFO is still enabled!" >&2; exit 1; }
+grep -q "option governor0 'performance'" "${OPENWRT_DIR}/files/etc/config/cpufreq" || {
+  echo "ERROR: files/etc/config/cpufreq performance lock missing!" >&2; exit 1; }
+grep -q "packet_steering='1'" "${OPENWRT_DIR}/files/etc/uci-defaults/zzz-7dr7299-rps" || {
+  echo "ERROR: files/etc/uci-defaults/zzz-7dr7299-rps missing!" >&2; exit 1; }
+grep -c 'CPU1_AFFINITY="\$wifi1_irq \$eth_rx1"' package/mtk/applications/mtk-smp/files/smp.sh | grep -q '^3$' || {
+  echo "ERROR: mtk-smp IRQ balance patch must cover num_of_wifi=0/1/2 (expected 3 matches)!" >&2; exit 1; }
+grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc || {
+  echo "ERROR: turboacc config bind_rate=30 missing!" >&2; exit 1; }
+grep -q "option tcpcca 'bbr'" package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc || {
+  echo "ERROR: turboacc config tcpcca=bbr missing!" >&2; exit 1; }
+if grep -q 'cur_bind_rate.*=.*"30"' package/mtk/applications/luci-app-turboacc-mtk/root/etc/uci-defaults/turboacc; then
+  echo "ERROR: uci-defaults/turboacc still downgrades bind_rate 30 -> 5!" >&2; exit 1;
+fi
+grep -Fq 'rm -f $(1)/lib/firmware/WIFI_RAM_CODE_MT7992_1_1_TESTMODE.bin' package/mtk/drivers/mt_hwifi/Makefile || {
+  echo "ERROR: mt_hwifi TESTMODE firmware drop patch missing!" >&2; exit 1; }
+
+echo "Pre-build V3 configuration & patch audit PASSED."
 popd >/dev/null

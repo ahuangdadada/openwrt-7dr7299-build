@@ -1,6 +1,6 @@
 --- a/package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc
 +++ b/package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc
-@@ -2,6 +2,6 @@
+@@ -2,6 +2,7 @@
  	option fastpath 'mediatek_hnat'
  	option fastpath_mh_eth_hnat '1'
  	option fastpath_mh_eth_hnat_v6 '1'
@@ -8,3 +8,30 @@
 +	option fastpath_mh_eth_hnat_bind_rate '30'
  	option fastpath_mh_sw_fallback '1'
  	option fullcone '1'
++	option tcpcca 'bbr'
+--- a/package/mtk/applications/luci-app-turboacc-mtk/root/etc/uci-defaults/turboacc
++++ b/package/mtk/applications/luci-app-turboacc-mtk/root/etc/uci-defaults/turboacc
+@@ -30,7 +30,7 @@
+ 		uci -q set "turboacc.config.fastpath"="mediatek_hnat"
+ 		uci -q set "turboacc.config.fastpath_mh_eth_hnat"="1"
+ 		uci -q set "turboacc.config.fastpath_mh_eth_hnat_v6"="1"
+-		uci -q set "turboacc.config.fastpath_mh_eth_hnat_bind_rate"="5"
++		uci -q set "turboacc.config.fastpath_mh_eth_hnat_bind_rate"="30"
+ 		uci -q set "turboacc.config.fastpath_mh_sw_fallback"="1"
+ 	elif has_module_file "fast-classifier" "fast_classifier"; then
+ 		uci -q set "turboacc.config.fastpath"="fast_classifier"
+@@ -47,11 +47,11 @@
+ 	fi
+ fi
+ 
+-# One-time upgrade migration: align legacy default bind rate 30 -> 5 when uci-defaults runs
++# Preserve bind_rate=30 for 7DR7299 short-flow/proxy stability; only populate if unset
+ if [ "$(uci -q get turboacc.config.fastpath)" = "mediatek_hnat" ]; then
+ 	cur_bind_rate="$(uci -q get turboacc.config.fastpath_mh_eth_hnat_bind_rate)"
+-	if [ -z "$cur_bind_rate" ] || [ "$cur_bind_rate" = "30" ]; then
+-		uci -q set "turboacc.config.fastpath_mh_eth_hnat_bind_rate"="5"
++	if [ -z "$cur_bind_rate" ]; then
++		uci -q set "turboacc.config.fastpath_mh_eth_hnat_bind_rate"="30"
+ 	fi
+ fi
+ 

@@ -1,0 +1,10 @@
+--- a/package/mtk/drivers/mt_hwifi/Makefile
++++ b/package/mtk/drivers/mt_hwifi/Makefile
+@@ -647,6 +647,7 @@
+ 	$(INSTALL_DIR) $(1)/lib/firmware
+ ifneq ($(CONFIG_MTK_HWIFI_FW_PATH_BE7200),)
+ 	$(INSTALL_BIN) ./files/$$(CONFIG_MTK_HWIFI_FW_PATH_BE7200)/* $(1)/lib/firmware/
++	rm -f $(1)/lib/firmware/WIFI_RAM_CODE_MT7992_1_1_TESTMODE.bin
+ else
+ 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7992/rebb/WIFI_MT7992_WACPU_RAM_CODE_1_1.bin $(1)/lib/firmware/WIFI_MT7992_WACPU_RAM_CODE_1_1.bin
+ 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7992/rebb/WIFI_MT7992_PHY_RAM_CODE_1_1.bin $(1)/lib/firmware/WIFI_MT7992_PHY_RAM_CODE_1_1.bin

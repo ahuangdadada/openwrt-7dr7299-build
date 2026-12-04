@@ -1,86 +1,69 @@
-# TP-Link TL-7DR7299 v1 · ImmortalWrt 6.6.159 定制云编译项目
+# TP-Link TL-7DR7299 v1 · ImmortalWrt 6.6.159 定制云编译项目 (V3 · ~50 MiB 精简版)
 
-基于 `padavanonly/immortalwrt-mt798x-6.6` **PR #446（`07525c98`，Linux `6.6.159`，`mediatek/filogic_hwifi_a73`）**，针对 **TP-Link TL-7DR7299 v1**（MT7988A + MT7992 + RTL8372N GSW + RTL8261D 10G）做的专属稳定精简与修复构建。
+基于 `padavanonly/immortalwrt-mt798x-6.6` **PR #446（`07525c98`，Linux `6.6.159`，`mediatek/filogic_hwifi_a73`）**，针对 **TP-Link TL-7DR7299 v1**（MT7988A + MT7992 + RTL8372N GSW + RTL8261D 10G）做的精简稳定构建，并修复了首启动 `cpufreq`/`turboacc`/`packet_steering` 静默覆盖等全部 P0 隐患。
 
-## 核心定制内容
+## V3 核心定制与优化
 
 1. **WPA3 + 无线 IPv6 根因修复**
    - 继承 PR #446 的 `980-070`（修复 `fill_uni_cmd_wtbl_key_info_struc_v2()` 在开 PMF/WPA3 时丢弃 `WTBL 257` GTK 组播密钥的根因）、`070`（BMC 广播/组播跳过 WED 硬件路径）和 `980-150`（IPv6 MAT/MLDv2 加固）；
-   - **显式启用仓库内置的 `BE7200-20260310` 量产 MP 固件**（比旧版 `20240805` 新 19 个月），并在编译后自动核对打包进去的固件 SHA256，防止静默退回旧版。
-2. **更稳更干净的 6.6.159 精简固件**
-   - `patches/002-kernel-6.6-performance-no-debug.patch`：将默认 CPU 调频固化为 `performance`（规避 `schedutil` 高频跳频硬重启隐患，保留 100°C 被动温控），关闭 `CONFIG_DEBUG_INFO`；
-   - `patches/001-dts-7dr7299-add-ramoops.patch`：在 7DR7299 DTS 补齐 `ramoops@42ff0000`（64 KiB，与 U-Boot 2025.04 对齐），确保崩溃日志落入 `/sys/fs/pstore/`；
-   - `patches/003-mtk-smp-7dr7299-irq-balance.patch`：拆分 MT7988 单卡 MT7992 中断亲和性（`eth_rx0` → CPU0，`mt7992-wed` → CPU1，`eth_tx` → CPU2，`eth_rx3/USB` → CPU3），解决默认全挤 CPU0 的问题；
-   - `patches/004-turboacc-bind-rate-30.patch`：将默认 HNAT `bind_rate` 调为 `30`（与 PassWall/DNS 短连接更友好），并固化 `nf_conntrack_max=65536` 与 `CONFIG_KERNEL_DEBUG_FS=y`；
-   - 剔除 Docker、5G 蜂窝、UPnP、Coremark、464xlat/ds-lite/vxlan 等冗余组件。
-3. **满速 10G/2.5G + 原生 `mtk-qos` + 常用服务**
-   - 网口采用最稳的 **方案 A（`rtl837x-gsw` `swconfig` + `rtl8261d` 10G PHY）**，保留完整 HNAT + WED；
-   - 内置原生 **10G 硬件 `mtk-qos`**（NETSYS v3 PCE+PPE+QDMA+WED，不关 HNAT）；
-   - 官方 ImmortalWrt 24.10 源直接编入：**`dnsmasq-full` (`nftset`)**、**AdGuardHome**、**PassWall（Xray + Sing-box，可在 Actions 页面切换 HomeProxy）**、**DDNS-Go**、**WireGuard**、**WOL**、**TTYD**。
+   - **显式启用 `BE7200-20260310` 量产 MP 固件**（比现网 `20240805` 新 19 个月），补丁 `005` 剔除 1.76 MiB 产线 `TESTMODE` 固件，并在打包前对 `root-mediatek` 里的最终固件强制核对 SHA256。
+2. **首启动防覆盖锁死（修复 V2 全部 5 项 P0 缺陷）**
+   - `files/etc/config/cpufreq` + 补丁 `002`：内核与 `cpufreq` 服务双重锁定 `performance`（阻止 `S15cpufreq` 切回 `schedutil`），并关闭 `CONFIG_DEBUG_INFO` / `BTF`、锁死 `CONFIG_KERNEL_DEBUG_FS=y`；
+   - 补丁 `004`：同时修改 `turboacc` 默认配置与 `uci-defaults/turboacc`，锁死 `bind_rate='30'` + `tcpcca='bbr'`（阻止首启动降级回 `5` 及 `S90turboacc` 回退 `cubic`）；
+   - 补丁 `003` + `files/etc/uci-defaults/zzz-7dr7299-rps`：覆盖 `num_of_wifi=0/1/2` 全分支将中断均衡拆分（`eth_rx0`→CPU0、`mt7992-wed + eth_rx1`→CPU1、`eth_tx + eth_rx2`→CPU2、`eth_rx3 + USB`→CPU3），并锁定 `packet_steering='1'` 防止 `99-default-settings` 设 `'2'` 绕过每核 RPS 隔离；
+   - 补丁 `001`：补齐 DTS `ramoops@42ff0000`（64 KiB，与 U-Boot 2025.04 字节对齐）；`99-7dr7299-tuning.conf` 设 `nf_conntrack_max=131072`。
+3. **精简至 ~50 MiB（满速 10G/2.5G + 原生 `mtk-qos` + 刚需服务）**
+   - 网口采用最稳的 **方案 A（`rtl837x-gsw` `swconfig` + `rtl8261d` 10G PHY）**，保留完整 HNAT + WED + 原生 10G 硬件 **`mtk-qos`**；
+   - 官方 ImmortalWrt 24.10 源内置：**`dnsmasq-full` (`nftset`)**、**AdGuardHome**、**PassWall（`Sing-box` 单核全协议 + Geodata/Geoview，去掉重复的 `Xray` 省 ~9 MiB；Actions 仍可切 `homeproxy`）**、**DDNS-Go**、**WireGuard**、**WOL**；
+   - 剔除产线 `TESTMODE` FW、Docker、5G 蜂窝、`nano`/`pciutils`/`usbutils`/`ttyd`/UPnP/Coremark/多余隧道，镜像严格卡在 ≤ 90 MiB 红线（实测目标 ~50 MiB，给 `115.75 MiB` 可用 UBI 留足 60+ MiB `/overlay`）。
 
 ---
 
-## 一、推送到 GitHub 并触发云编译
+## 一、云编译（GitHub Actions）
 
-```powershell
-cd C:\Users\1\.gemini\antigravity\scratch\openwrt-7dr7299-build
-git init -b main
-git add .
-git commit -m "feat: initial TL-7DR7299 v1 6.6.159 optimized build"
-# 替换为你的空 GitHub 仓库地址
-git remote add origin https://github.com/<你的用户名>/openwrt-7dr7299-build.git
-git push -u origin main
-```
-
-推送完成后，打开仓库的 **Actions → Build TL-7DR7299 v1 → Run workflow**：
-- `upstream_ref`：默认已钉死在已审计的 `07525c987cf7d91227c5223b1f8a9dac033c7580`（后续 PR #446 合并后可改填 `openwrt-24.10-6.6`）；
-- `proxy_suite`：默认 `passwall`（可选 `homeproxy` / `both` / `none`）；
-- `use_be7200_20260310_fw`：保持 `true`；
-- `enable_ramoops`：保持 `true`。
-
-编译完成后在 **Releases**（或 Workflow Artifacts）下载：
-- `immortalwrt-mediatek-filogic_hwifi_a73-tplink_tl-7dr7299-v1-squashfs-sysupgrade.itb`
-- `sha256sums.txt`
+推送到 `main` 自动触发，或在 **Actions → Build TL-7DR7299 v1 → Run workflow** 手动选择：
+- `upstream_ref`：默认钉死已审计的 `07525c987cf7d91227c5223b1f8a9dac033c7580`；
+- `proxy_suite`：默认 `passwall`（Sing-box 单核），可选 `homeproxy`（更轻 ~42 MiB）/ `both` / `none`；
+- `use_be7200_20260310_fw`：`true`；`enable_ramoops`：`true`。
 
 ---
 
-## 二、刷机前必须先备份（验证 → 备份 → 执行 → 审计）
+## 二、刷机前全量备份与刷入（验证 → 备份 → 执行 → 审计）
 
-1. 在 Windows PowerShell 运行一键备份脚本（自动校验 SHA256）：
+1. 在 Windows PowerShell 运行加固版一键备份脚本（动态解析 `Factory`/`fip` MTD、强检 `$LASTEXITCODE` 与双端 SHA256）：
    ```powershell
    .\scripts\backup-router.ps1
    ```
-   备份文件包含 `/etc` 配置、`Factory (mtd2)`、`fip (mtd3)`、`adguardhome.yaml` 和 `/srv/wol`。
-2. 校验下载的 `.itb` 镜像哈希与 `sha256sums.txt` 一致：
+2. 校验下载的 `.itb` 与 `sha256sums.txt` 一致：
    ```powershell
    Get-FileHash .\immortalwrt-*-tplink_tl-7dr7299-v1-squashfs-sysupgrade.itb -Algorithm SHA256
    ```
-3. **刷机（不保留配置）**：
-   - 网线直连路由器，在 LuCI「系统 → 备份与升级」上传 `squashfs-sysupgrade.itb`，**务必取消勾选“保留配置”**；
-   - 或通过 SSH 上传到 `/tmp/` 后执行 `sysupgrade -n /tmp/immortalwrt-...-sysupgrade.itb`。
-4. **救砖兜底**：
-   - 若启动异常，断电按住 Reset 键上电 5 秒，电脑设静态 IP `192.168.1.2/24`，浏览器访问 `http://192.168.1.1`（U-Boot 2025.04 Web 恢复）刷回旧版 6.6.94 闭源 `.itb` 即可。
+3. 网线直连路由器 LAN 口，通过 LuCI「系统 → 备份与升级」或 SSH `sysupgrade -n` **不保留配置**刷入。
+4. 救砖兜底：断电按住 Reset 上电 5 秒，电脑设 `192.168.1.2/24`，浏览器访问 `http://192.168.1.1`（U-Boot 2025.04）刷回旧版 6.6.94 `.itb`。
 
 ---
 
-## 三、刷机后实测审计清单
+## 三、刷机后全项实测审计命令
 
 ```sh
-# 1. 核验内核、调频、pstore 与 MT7992 新 FW 版本
+# 1. 内核、调频锁定、BBR、conntrack、pstore、MT7992 新 FW（无 TESTMODE）
 uname -r                                                  # 期望: 6.6.159
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor # 期望: performance
+sysctl net.ipv4.tcp_congestion_control net.netfilter.nf_conntrack_max  # 期望: bbr & 131072
 ls -la /proc/device-tree/reserved-memory/ramoops@42ff0000 /sys/fs/pstore
 strings /lib/firmware/WIFI_RAM_CODE_MT7992_1_1.bin | grep 20260310
+ls /lib/firmware/*TESTMODE* 2>/dev/null                   # 期望: 不存在
 
 # 2. 开启 WPA3 (sae / sae-mixed) 后核验 WTBL 257 组播密钥与无线 IPv6
-iwpriv rai0 show wtbl=257                                 # 期望: KID!=0, CIPHER_PGTK=4 (不再卡在 0)
-# 在无线终端测试 IPv4 ARP、IPv6 网关连通性与 mDNS/隔空投送
+iwpriv rai0 show wtbl=257                                 # 期望: KID!=0, CIPHER_PGTK=4
 
-# 3. 核验 10G/2.5G 链路、HNAT、IRQ 均衡与 mtk-qos
+# 3. 10G/2.5G 链路、HNAT bind_rate=30、IRQ/RPS 均衡、mtk-qos 与 dnsmasq-full
 ethtool eth1 | grep -E "Speed|Link"
 ethtool eth2 | grep -E "Speed|Link"
-cat /proc/interrupts | grep -iE "15100000|mt7992|wed"     # 期望: eth_rx0 在 CPU0，mt7992-wed 在 CPU1
+uci get turboacc.config.fastpath_mh_eth_hnat_bind_rate turboacc.config.tcpcca  # 期望: 30 / bbr
+uci get network.@globals[0].packet_steering               # 期望: 1
+cat /proc/interrupts | grep -iE "15100000|mt7992|wed"     # 期望: eth_rx0->CPU0, mt7992-wed->CPU1
 cat /sys/kernel/debug/hnat/hook_toggle                    # 期望: 1
 /etc/init.d/mtk_qos status
-dnsmasq --version | grep -i nftset                        # 期望: 含 nftset 支持
+dnsmasq --version | grep -i nftset                        # 期望: 含 nftset
 ```
