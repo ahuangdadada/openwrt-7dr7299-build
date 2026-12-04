@@ -9,7 +9,7 @@
 #>
 param(
   [string]$RouterHost = "root@192.168.6.1",
-  [string]$SshKey = "C:\Users\1\Documents\deepseek-harness\default-workspace\id_ed25519_router",
+  [string]$SshKey = (Join-Path $HOME ".ssh\id_ed25519_router"),
   [string]$BackupRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) "backups")
 )
 
