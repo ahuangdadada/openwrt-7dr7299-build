@@ -69,6 +69,9 @@ if [[ -d "${REPO_ROOT}/files" ]]; then
       find "${OPENWRT_DIR}/files/${exec_dir}" -type f -exec chmod 0755 {} +
     fi
   done
+  if [[ -f "${OPENWRT_DIR}/files/root/crash-archive.sh" ]]; then
+    chmod 0700 "${OPENWRT_DIR}/files/root/crash-archive.sh"
+  fi
 fi
 
 echo "=== [4/5] Prepare .config (PROXY_SUITE=${PROXY_SUITE}, USE_NEW_FW=${USE_NEW_FW}) ==="
@@ -124,6 +127,7 @@ must_have_config=(
   '^CONFIG_PACKAGE_mtk-qos=y$'
   '^CONFIG_PACKAGE_adguardhome=y$'
   '^CONFIG_PACKAGE_luci-app-ddns-go=y$'
+  '^CONFIG_PACKAGE_px5g-standalone=y$'
 )
 for pat in "${must_have_config[@]}"; do
   grep -q "${pat}" .config || {
@@ -151,6 +155,10 @@ grep -q "option governor0 'performance'" "${OPENWRT_DIR}/files/etc/config/cpufre
   echo "ERROR: files/etc/config/cpufreq performance lock missing!" >&2; exit 1; }
 grep -q "packet_steering='1'" "${OPENWRT_DIR}/files/etc/uci-defaults/zzz-7dr7299-rps" || {
   echo "ERROR: files/etc/uci-defaults/zzz-7dr7299-rps missing!" >&2; exit 1; }
+test -x "${OPENWRT_DIR}/files/root/crash-archive.sh" && sh -n "${OPENWRT_DIR}/files/root/crash-archive.sh" || {
+  echo "ERROR: files/root/crash-archive.sh missing, non-executable, or invalid shell syntax!" >&2; exit 1; }
+test -x "${OPENWRT_DIR}/files/etc/uci-defaults/zzz-7dr7299-hardening" && sh -n "${OPENWRT_DIR}/files/etc/uci-defaults/zzz-7dr7299-hardening" || {
+  echo "ERROR: files/etc/uci-defaults/zzz-7dr7299-hardening missing, non-executable, or invalid shell syntax!" >&2; exit 1; }
 grep -c 'CPU1_AFFINITY="\$wifi1_irq \$eth_rx1"' package/mtk/applications/mtk-smp/files/smp.sh | grep -q '^3$' || {
   echo "ERROR: mtk-smp IRQ balance patch must cover num_of_wifi=0/1/2 (expected 3 matches)!" >&2; exit 1; }
 grep -Fq '^[0-9]+:$' package/mtk/applications/mtk-smp/files/smp.sh || {

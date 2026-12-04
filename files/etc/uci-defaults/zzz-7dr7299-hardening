@@ -1,0 +1,35 @@
+#!/bin/sh
+# Runs after 20_migrate-feeds and 99-default-settings (ASCII 'z' > '9'):
+# 1. Comment out custom target filogic_hwifi_a73 core feed (404 on public mirrors)
+#    so `opkg update` succeeds out-of-the-box for architecture-independent feeds.
+# 2. Wire /root/crash-archive.sh into /etc/rc.local and /etc/sysupgrade.conf
+#    to pair with ramoops/pstore support.
+
+FEEDS="/etc/opkg/distfeeds.conf"
+if [ -f "$FEEDS" ] && grep -qE '^src/gz immortalwrt_core .*/targets/mediatek/filogic_hwifi_a73/' "$FEEDS"; then
+	sed -i 's|^src/gz immortalwrt_core \(.*/targets/mediatek/filogic_hwifi_a73/.*\)|# Disabled: custom target filogic_hwifi_a73 is not published on public mirrors (404)\n# src/gz immortalwrt_core \1|' "$FEEDS"
+fi
+
+if [ -f /root/crash-archive.sh ]; then
+	chmod 0700 /root/crash-archive.sh
+
+	if [ -f /etc/sysupgrade.conf ]; then
+		grep -qxF '/root/crash-archive.sh' /etc/sysupgrade.conf || echo '/root/crash-archive.sh' >> /etc/sysupgrade.conf
+	fi
+
+	if [ -f /etc/rc.local ] && ! grep -qF '/root/crash-archive.sh' /etc/rc.local; then
+		if grep -qE '^[[:space:]]*exit 0[[:space:]]*$' /etc/rc.local; then
+			awk '
+				!inserted && /^[[:space:]]*exit 0[[:space:]]*$/ {
+					print "sh /root/crash-archive.sh"
+					inserted = 1
+				}
+				{ print }
+			' /etc/rc.local > /etc/rc.local.tmp && mv /etc/rc.local.tmp /etc/rc.local || rm -f /etc/rc.local.tmp
+		else
+			printf '\nsh /root/crash-archive.sh\n' >> /etc/rc.local
+		fi
+	fi
+fi
+
+exit 0
