@@ -180,6 +180,8 @@ test -f package/mtk/drivers/mt_hwifi/patches/140-mt_hwifi-harden-wsys-and-wed-mc
   echo "ERROR: mt_hwifi 140 wsys/wed bounds patch missing!" >&2; exit 1; }
 test -f package/mtk/drivers/warp/patches/065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch || {
   echo "ERROR: warp 065 reload teardown/WO-reset patch missing!" >&2; exit 1; }
+grep -qxF '065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch' package/mtk/drivers/warp/patches/series || {
+  echo "ERROR: warp patches/series missing 065 entry!" >&2; exit 1; }
 grep -Fq 'hnat_quiesce_for_hwifi' package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg || {
   echo "ERROR: mtwifi-cfg HNAT quiesce patch missing!" >&2; exit 1; }
 

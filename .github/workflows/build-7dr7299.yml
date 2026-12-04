@@ -199,20 +199,31 @@ jobs:
             fi
           fi
 
-          # Verify runtime boot-override & V5 stability fixes landed in rootfs/build_dir (pipe-free to avoid SIGPIPE)
-          grep -q "option governor0 'performance'" "${ROOTFS_DIR}/etc/config/cpufreq"
-          grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" "${ROOTFS_DIR}/etc/config/turboacc"
-          grep -q "option tcpcca 'bbr'" "${ROOTFS_DIR}/etc/config/turboacc"
-          grep -q "packet_steering='1'" "${ROOTFS_DIR}/etc/uci-defaults/zzz-7dr7299-rps"
-          grep -Fq '^[0-9]+:$' "${ROOTFS_DIR}/sbin/smp.sh"
-          grep -aqF 'entry stride mismatch' "${ROOTFS_DIR}"/lib/modules/*/mt_wifi.ko
-          grep -aqF '/etc/wireless/l1profile.dat' "${ROOTFS_DIR}"/usr/lib/libiwinfo.so*
-          IWINFO_UTILS="$(find "${PWD}/openwrt/build_dir" -name 'iwinfo_utils.c' -print -quit)"
-          WSYS_SRC="$(find "${PWD}/openwrt/build_dir" -path '*/wlan_hwifi/wsys.c' -print -quit)"
-          test -n "${IWINFO_UTILS}" && grep -q '0x7992' "${IWINFO_UTILS}"
-          test -n "${WSYS_SRC}" && grep -Fq '!entry->sys_idx' "${WSYS_SRC}"
-          grep -aqF 'ioremap failed for wed_idx' "${ROOTFS_DIR}"/lib/modules/*/mtk_warp.ko
-          grep -Fq 'hnat_quiesce_for_hwifi' "${ROOTFS_DIR}/sbin/mtwifi_cfg"
+          # Verify runtime boot-override & V6 stability fixes landed in rootfs/build_dir (pipe-free to avoid SIGPIPE)
+          audit_check() {
+            local desc="$1"; shift
+            if ! "$@"; then
+              echo "ERROR: Rootfs/build_dir audit failed: ${desc}" >&2
+              exit 1
+            fi
+          }
+          audit_check "cpufreq performance lock" grep -q "option governor0 'performance'" "${ROOTFS_DIR}/etc/config/cpufreq"
+          audit_check "turboacc bind_rate=30" grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" "${ROOTFS_DIR}/etc/config/turboacc"
+          audit_check "turboacc tcpcca=bbr" grep -q "option tcpcca 'bbr'" "${ROOTFS_DIR}/etc/config/turboacc"
+          audit_check "zzz-7dr7299-rps packet_steering" grep -q "packet_steering='1'" "${ROOTFS_DIR}/etc/uci-defaults/zzz-7dr7299-rps"
+          audit_check "zzz-7dr7299-hardening present" test -x "${ROOTFS_DIR}/etc/uci-defaults/zzz-7dr7299-hardening"
+          audit_check "crash-archive.sh present" test -x "${ROOTFS_DIR}/root/crash-archive.sh"
+          audit_check "smp.sh IRQ regex fix" grep -Fq '^[0-9]+:$' "${ROOTFS_DIR}/sbin/smp.sh"
+          audit_check "mt_wifi.ko 990 bounds patch" grep -aqF 'entry stride mismatch' "${ROOTFS_DIR}"/lib/modules/*/mt_wifi.ko
+          audit_check "libiwinfo.so l1profile path" grep -aqF '/etc/wireless/l1profile.dat' "${ROOTFS_DIR}"/usr/lib/libiwinfo.so*
+          IWINFO_UTILS="$(find "${PWD}/openwrt/build_dir" -path '*/libiwinfo*/iwinfo_utils.c' -print -quit)"
+          WSYS_SRC="$(find "${PWD}/openwrt/build_dir" -path '*/mt_hwifi/wlan_hwifi/wsys.c' -print -quit)"
+          audit_check "iwinfo_utils.c found (${IWINFO_UTILS:-none})" test -n "${IWINFO_UTILS}"
+          audit_check "iwinfo_utils.c 0x7992 LE fix" grep -q '0x7992' "${IWINFO_UTILS}"
+          audit_check "mt_hwifi/wlan_hwifi/wsys.c found (${WSYS_SRC:-none})" test -n "${WSYS_SRC}"
+          audit_check "mt_hwifi wsys.c NULL sys_idx guard" grep -Fq '!entry->sys_idx' "${WSYS_SRC}"
+          audit_check "mtk_warp.ko 065 WO reset/SER patch" grep -aqF 'ioremap failed for wed_idx' "${ROOTFS_DIR}"/lib/modules/*/mtk_warp.ko
+          audit_check "mtwifi_cfg HNAT quiesce patch" grep -Fq 'hnat_quiesce_for_hwifi' "${ROOTFS_DIR}/sbin/mtwifi_cfg"
           echo "Rootfs runtime-lock & V6 mt_wifi7/mt_hwifi/warp/mtwifi-cfg/iwinfo/smp checks PASSED."
 
           cp "${TARGET_DIR}"/*tplink_tl-7dr7299-v1* "${OUT_DIR}/"

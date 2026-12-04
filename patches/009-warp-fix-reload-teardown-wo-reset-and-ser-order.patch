@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..36e79ce
 --- /dev/null
 +++ b/package/mtk/drivers/warp/patches/065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,173 @@
 +From: Antigravity <noreply@localhost>
 +Subject: [PATCH] warp: fix teardown SER ordering, MT7988 WO reset pulse, and woctrl waits
 +
@@ -144,7 +144,15 @@ index 0000000..36e79ce
 +index 5a2555a..74cd956 100644
 +--- a/warp_main.c
 ++++ b/warp_main.c
-+@@ -551,6 +551,8 @@ warp_remove(struct platform_device *pdev)
++@@ -50,6 +50,7 @@ extern int rxbm_proc_init(struct warp_entry *warp, struct wed_entry *wed);
++ extern void rxbm_proc_exit(struct warp_entry *warp, struct wed_entry *wed);
++ extern void wo_proc_exit(struct warp_entry *warp);
++ extern void wo_exep_proc_exit(struct warp_entry *warp);
+++extern void wed_ser_exit(struct wed_entry *wed);
++ 
++ /*
++  *   Definition
++@@ -551,6 +552,8 @@ warp_remove(struct platform_device *pdev)
 + 
 + 	/*free irq*/
 + 	wifi_chip_set_irq(wifi, WIFI_FREE_IRQ, wed->irq);
@@ -162,10 +170,18 @@ index 0000000..36e79ce
 + 	struct wed_ser_ctrl *ser_ctrl = &wed->ser_ctrl;
 + 
 +-	kthread_stop(ser_ctrl->ser_task);
-++	if (ser_ctrl->ser_task) {
+++	if (!IS_ERR_OR_NULL(ser_ctrl->ser_task)) {
 ++		kthread_stop(ser_ctrl->ser_task);
 ++		ser_ctrl->ser_task = NULL;
 ++	}
 + 	spin_lock_init(&ser_ctrl->ser_lock);
 + 	memset(&ser_ctrl->state, 0, sizeof(ser_ctrl->state));
 + }
+diff --git a/package/mtk/drivers/warp/patches/series b/package/mtk/drivers/warp/patches/series
+--- a/package/mtk/drivers/warp/patches/series
++++ b/package/mtk/drivers/warp/patches/series
+@@ -4,3 +4,4 @@
+ 040-warp-harden-ring-lifecycle-irq-sync-and-ser-recovery.patch
+ 050-warp-optimize-tx-hotpath-and-harden-foe-rro31.patch
+ 060-warp-v3-fix-gfp-contexts-exit-unwind-pdriver-name-and-wifi-dump.patch
++065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch
