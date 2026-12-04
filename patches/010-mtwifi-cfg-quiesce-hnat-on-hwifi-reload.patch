@@ -1,0 +1,237 @@
+diff --git a/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg b/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg
+index 996a90b..584518a 100755
+--- a/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg
++++ b/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg
+@@ -38,6 +38,97 @@ let defs = require("mtwifi_defs");
+ 
+ let l1dat = l1parser.load_l1_profile(l1parser.L1_DAT_PATH);
+ 
++const HNAT_HOOK_TOGGLE = "/sys/kernel/debug/hnat/hook_toggle";
++const HNAT_SETTING = "/sys/kernel/debug/hnat/hnat_setting";
++
++function read_text_trim(path) {
++	let f = fs.open(path, "r");
++	if (!f)
++		return null;
++	let s = f.read("all");
++	f.close();
++	return (s != null) ? trim("" + s) : null;
++}
++
++function write_text(path, val) {
++	let f = fs.open(path, "w");
++	if (!f)
++		return false;
++	let ok = f.write("" + val);
++	f.close();
++	return ok != null && ok !== false;
++}
++
++function hnat_hook_is_enabled() {
++	let raw = read_text_trim(HNAT_HOOK_TOGGLE);
++	return raw == "1" || raw == "enabled" || raw == "enable" || raw == "on" || raw == "true";
++}
++
++function hnat_quiesce_for_hwifi() {
++	if (getenv("MTWIFI_ROOT") || getenv("MTWIFI_SYSFS_ROOT"))
++		return false;
++	if (!utils.exists("/sys/module/mtk_hwifi") || !utils.exists(HNAT_HOOK_TOGGLE))
++		return false;
++	if (!hnat_hook_is_enabled())
++		return false;
++
++	utils.syslog("info", "mtwifi-cfg: quiescing mtkhnat before mtk_hwifi teardown");
++	if (!write_text(HNAT_HOOK_TOGGLE, "0\n"))
++		return false;
++	if (utils.exists(HNAT_SETTING))
++		write_text(HNAT_SETTING, "8 0\n");
++	// Drain in-flight PPE -> WDMA0/WED0 frames before WED/WO teardown
++	sleep(300);
++	return true;
++}
++
++function hnat_restore_after_hwifi(was_enabled) {
++	if (!was_enabled || !utils.exists(HNAT_HOOK_TOGGLE))
++		return;
++
++	sleep(300);
++	utils.syslog("info", "mtwifi-cfg: restoring mtkhnat after mtk_hwifi reload");
++	write_text(HNAT_HOOK_TOGGLE, "1\n");
++	if (utils.exists(HNAT_SETTING)) {
++		let v6_val = "1";
++		let bind_rate = null;
++		try {
++			let uci_mod = require("uci");
++			let cur = uci_mod ? uci_mod.cursor() : null;
++			if (cur) {
++				let cfg_v6 = cur.get("turboacc", "config", "fastpath_mh_eth_hnat_v6");
++				if (cfg_v6 != null && "" + cfg_v6 == "0")
++					v6_val = "0";
++				let cfg_br = cur.get("turboacc", "config", "fastpath_mh_eth_hnat_bind_rate");
++				if (cfg_br != null && match("" + cfg_br, /^[0-9]+$/))
++					bind_rate = "" + cfg_br;
++			}
++		} catch (e) {}
++		write_text(HNAT_SETTING, "8 " + v6_val + "\n");
++		if (bind_rate != null)
++			write_text(HNAT_SETTING, "11 " + bind_rate + "\n");
++	}
++	if (utils.exists("/usr/sbin/mtk-qos"))
++		utils.exec(["/usr/sbin/mtk-qos", "reload"]);
++	if (utils.exists("/sbin/smp.sh"))
++		utils.exec(["/sbin/smp.sh"]);
++}
++
++function run_with_hwifi_hnat_quiesce(fn) {
++	let hnat_quiesced = hnat_quiesce_for_hwifi();
++	let err = null;
++	let has_err = false;
++	try {
++		fn();
++	} catch (e) {
++		err = e;
++		has_err = true;
++	}
++	hnat_restore_after_hwifi(hnat_quiesced);
++	if (has_err)
++		die(err);
++}
++
+ function lua_truthy(val) {
+ 	return val != null && val !== false;
+ }
+@@ -531,7 +622,9 @@ function mtwifi_cfg_setup(argv) {
+ 		return false;
+ 	}
+ 	if (bssid_num == 0 && apcli_num == 0) {
+-		mtwifi_down(devname);
++		run_with_hwifi_hnat_quiesce(function() {
++			mtwifi_down(devname);
++		});
+ 		return true;
+ 	}
+ 	if (bssid_num > defs.max_runtime_ap) {
+@@ -1041,72 +1134,76 @@ function mtwifi_cfg_setup(argv) {
+ 		}
+ 	}
+ 
+-	if (is_dbdc_dev(devname, dev)) {
+-		if (reinstall_wifidrv) {
+-			for (let k, _ in l1dat.devname_ridx) {
+-				mtwifi_down(k);
+-			}
++	run_with_hwifi_hnat_quiesce(function() {
++		if (is_dbdc_dev(devname, dev)) {
++			if (reinstall_wifidrv) {
++				for (let k, _ in l1dat.devname_ridx) {
++					mtwifi_down(k);
++				}
+ 
+-			mtwifi_reinstall();
++				mtwifi_reinstall();
+ 
+-			for (let k, _ in l1dat.devname_ridx) {
+-				if (k == devname) {
+-					mtwifi_up(k, cfg, null, true);
+-				} else {
+-					utils.exec(["/sbin/wifi", "up", "" + k]);
++				for (let k, _ in l1dat.devname_ridx) {
++					if (k == devname) {
++						mtwifi_up(k, cfg, null, true);
++					} else {
++						utils.exec(["/sbin/wifi", "up", "" + k]);
++					}
+ 				}
+-			}
+-		} else {
+-			let restore_vifs = [];
+-			let restart_other_dbdc_dev = (length(keys(cfg_diff)) > 0);
+-
+-			if (restart_other_dbdc_dev) {
+-				for (let k, j in l1dat.devname_ridx) {
+-					if (j.INDEX == dev.INDEX && j.mainidx == dev.mainidx) {
+-						let ret = mtwifi_down(k, cfg);
+-						for (let v in ret) {
+-							push(restore_vifs, v);
++			} else {
++				let restore_vifs = [];
++				let restart_other_dbdc_dev = (length(keys(cfg_diff)) > 0);
++
++				if (restart_other_dbdc_dev) {
++					for (let k, j in l1dat.devname_ridx) {
++						if (j.INDEX == dev.INDEX && j.mainidx == dev.mainidx) {
++							let ret = mtwifi_down(k, cfg);
++							for (let v in ret) {
++								push(restore_vifs, v);
++							}
+ 						}
+ 					}
+-				}
+-				if (length(restore_vifs) > 0) {
+-					utils.syslog("info", "mtwifi-cfg: dbdc restore_vifs: " + sprintf("%J", restore_vifs));
+-				}
++					if (length(restore_vifs) > 0) {
++						utils.syslog("info", "mtwifi-cfg: dbdc restore_vifs: " + sprintf("%J", restore_vifs));
++					}
+ 
+-				for (let k, j in l1dat.devname_ridx) {
+-					if (j.INDEX == dev.INDEX && j.mainidx == dev.mainidx) {
+-						mtwifi_up(k, cfg, restore_vifs, true);
++					for (let k, j in l1dat.devname_ridx) {
++						if (j.INDEX == dev.INDEX && j.mainidx == dev.mainidx) {
++							mtwifi_up(k, cfg, restore_vifs, true);
++						}
+ 					}
++				} else {
++					mtwifi_down(devname);
++					mtwifi_up(devname, cfg, null, true);
+ 				}
+-			} else {
+-				mtwifi_down(devname);
+-				mtwifi_up(devname, cfg, null, true);
+ 			}
+-		}
+-	} else {
+-		mtwifi_down(devname);
++		} else {
++			mtwifi_down(devname);
+ 
+-		if (reinstall_wifidrv) {
+-			mtwifi_reinstall();
+-		}
++			if (reinstall_wifidrv) {
++				mtwifi_reinstall();
++			}
+ 
+-		mtwifi_up(devname, cfg);
+-	}
++			mtwifi_up(devname, cfg);
++		}
+ 
+-	mtwifi_cfg_iwpriv_hook(cfg);
++		mtwifi_cfg_iwpriv_hook(cfg);
++	});
+ 	return true;
+ }
+ 
+ function mtwifi_cfg_down(devname) {
+ 	if (!l1dat || !l1dat.devname_ridx)
+ 		return;
+-	if (devname) {
+-		mtwifi_down(devname);
+-	} else {
+-		for (let k, _ in l1dat.devname_ridx) {
+-			mtwifi_down(k);
++	run_with_hwifi_hnat_quiesce(function() {
++		if (devname) {
++			mtwifi_down(devname);
++		} else {
++			for (let k, _ in l1dat.devname_ridx) {
++				mtwifi_down(k);
++			}
+ 		}
+-	}
++	});
+ }
+ 
+ function mtwifi_cfg_reload(devname) {

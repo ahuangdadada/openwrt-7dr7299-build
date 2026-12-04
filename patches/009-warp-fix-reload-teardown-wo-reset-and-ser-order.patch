@@ -1,0 +1,171 @@
+diff --git a/package/mtk/drivers/warp/patches/065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch b/package/mtk/drivers/warp/patches/065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch
+new file mode 100644
+index 0000000..36e79ce
+--- /dev/null
++++ b/package/mtk/drivers/warp/patches/065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch
+@@ -0,0 +1,165 @@
++From: Antigravity <noreply@localhost>
++Subject: [PATCH] warp: fix teardown SER ordering, MT7988 WO reset pulse, and woctrl waits
++
++1. Stop wed_ser_task via wed_ser_exit() in warp_remove() before resetting the
++   bus or unmapping WDMA/WED, and make wed_ser_exit() idempotent with a NULL
++   guard on ser_ctrl->ser_task.
++2. Harden warp_wo_reset() in regs/reg_v3/warp_mt7988.c against invalid wed_idx
++   and failed ioremap(), and add a 100us hold pulse with memory barriers between
++   WOCPU reset assert and deassert.
++3. Release device_node and reset_control references in warp_woctrl_reset_wocpu(),
++   bound the reset assert poll loop with WOCPU_TIMEOUT, and yield via udelay(10)
++   + cond_resched() in woctrl polling loops to prevent watchdog starvation.
++
++---
++diff --git a/mcu/warp_woctrl.c b/mcu/warp_woctrl.c
++index 68644a0..78493a4 100644
++--- a/mcu/warp_woctrl.c
+++++ b/mcu/warp_woctrl.c
++@@ -19,6 +19,8 @@
++ #include "warp_woif.h"
++ #include <linux/device.h>
++ #include <linux/reset.h>
+++#include <linux/delay.h>
+++#include <linux/sched.h>
++ 
++ #define WOCPU_DLM_DEV_NODE "mediatek,wocpu_dlm"
++ 
++@@ -129,6 +131,10 @@ static void warp_woctrl_send_msg_and_wait_cr(struct warp_entry *warp, u8 state)
++ 				warp_dbg(WARP_DBG_OFF, "[tmp]%s(): wait for wocpu, value:%d, value_done:%d\n", __func__, value, done_value);
++ 				print_once = true;
++ 			}
+++			if (value != done_value) {
+++				udelay(10);
+++				cond_resched();
+++			}
++ 		} while (value != done_value && !time_after(jiffies, timeout));
++ 
++ 		warp_dbg(WARP_DBG_OFF, "%s(): wocpu is ready, done_value:%d\n",
++@@ -186,6 +192,10 @@ static void warp_woctrl_kickout(struct warp_entry *warp, u8 state)
++ 					__func__, value, done_value);
++ 				print_once = true;
++ 			}
+++			if (value != done_value) {
+++				udelay(10);
+++				cond_resched();
+++			}
++ 		} while (value != done_value && !time_after(jiffies, timeout));
++ 
++ 		warp_dbg(WARP_DBG_OFF, "%s(): wocpu is ready, done_value:%d\n",
++@@ -226,8 +236,17 @@ static void warp_woctrl_wakeup_wo(struct warp_entry *warp, u8 state)
++ static int warp_woctrl_reset_wocpu(struct warp_entry *warp)
++ {
++ 	int ret;
+++	unsigned long timeout;
++ 	struct device_node *node = of_find_compatible_node(NULL, NULL, WOCPU_DLM_DEV_NODE);
++-	struct reset_control *rst_warp = of_reset_control_get(node, "wocpu_rst");
+++	struct reset_control *rst_warp;
+++
+++	if (!node) {
+++		warp_dbg(WARP_DBG_OFF, "%s(): can't find %s node\n", __func__, WOCPU_DLM_DEV_NODE);
+++		return WARP_FAIL_STATUS;
+++	}
+++
+++	rst_warp = of_reset_control_get(node, "wocpu_rst");
+++	of_node_put(node);
++ 
++ 	if (IS_ERR(rst_warp)) {
++ 		warp_dbg(WARP_DBG_OFF, "%s(): can't get reset control, rst_warp=%ld\n",
++@@ -238,18 +257,31 @@ static int warp_woctrl_reset_wocpu(struct warp_entry *warp)
++ 	ret = reset_control_assert(rst_warp);
++ 	if (ret) {
++ 		warp_dbg(WARP_DBG_OFF, "%s(): unable to assert, ret:%d\n", __func__, ret);
+++		reset_control_put(rst_warp);
++ 		return WARP_FAIL_STATUS;
++ 	}
++ 
++ 	warp_dbg(WARP_DBG_OFF, "%s(): wait for wocpu assert\n", __func__);
++ 
+++	timeout = jiffies + WOCPU_TIMEOUT;
++ 	do {
++ 		ret = reset_control_status(rst_warp);
++-	} while (ret <= 0);
+++		if (ret <= 0) {
+++			udelay(10);
+++			cond_resched();
+++		}
+++	} while (ret <= 0 && !time_after(jiffies, timeout));
+++
+++	if (ret <= 0) {
+++		warp_dbg(WARP_DBG_OFF, "%s(): wocpu assert timeout\n", __func__);
+++		reset_control_put(rst_warp);
+++		return WARP_FAIL_STATUS;
+++	}
++ 
++ 	warp_dbg(WARP_DBG_OFF, "%s(): wocpu is assert\n", __func__);
++ 
++ 	ret = reset_control_deassert(rst_warp);
+++	reset_control_put(rst_warp);
++ 
++ 	if (ret) {
++ 		warp_dbg(WARP_DBG_OFF, "%s(): unable to deassert, ret:%d\n", __func__, ret);
++diff --git a/regs/reg_v3/warp_mt7988.c b/regs/reg_v3/warp_mt7988.c
++index 7fea3dc..a230315 100644
++--- a/regs/reg_v3/warp_mt7988.c
+++++ b/regs/reg_v3/warp_mt7988.c
++@@ -18,6 +18,7 @@
++ #include <warp_hw.h>
++ #include <linux/proc_fs.h>
++ #include <linux/pci.h>
+++#include <linux/delay.h>
++ #include "wox_mcu_cfg_hs.h"
++ #include "wox_mcu_cfg_ls.h"
++ #ifdef CONFIG_WARP_WO_EMBEDDED_LOAD
++@@ -95,13 +96,22 @@ warp_wo_reset(u8 wed_idx)
++ 		break;
++ 	default:
++ 		warp_dbg(WARP_DBG_ERR, "%s(): wrong wed_idx=%d!\n", __func__, wed_idx);
+++		return;
+++	}
+++
+++	if (!addr) {
+++		warp_dbg(WARP_DBG_ERR, "%s(): ioremap failed for wed_idx=%d!\n", __func__, wed_idx);
+++		return;
++ 	}
++ 
++ 	value = readl((void *)addr);
++ 	value |= WOCPU_WO_MCUSYS_RESET_MASK;
++ 	writel(value, (void *)addr);
+++	mb();
+++	udelay(100);
++ 	value &= ~WOCPU_WO_MCUSYS_RESET_MASK;
++ 	writel(value, (void *)addr);
+++	mb();
++ 	iounmap((void *)addr);
++ 
++ 	warp_dbg(WARP_DBG_OFF, "%s: <---\n", __func__);
++diff --git a/warp_main.c b/warp_main.c
++index 5a2555a..74cd956 100644
++--- a/warp_main.c
+++++ b/warp_main.c
++@@ -551,6 +551,8 @@ warp_remove(struct platform_device *pdev)
++ 
++ 	/*free irq*/
++ 	wifi_chip_set_irq(wifi, WIFI_FREE_IRQ, wed->irq);
+++	/*stop SER polling thread before resetting bus or unmapping WDMA/WED*/
+++	wed_ser_exit(wed);
++ 	/*restore pcie msi group setting*/
++ 	if (hw->msi_enable)
++ 		warp_bus_msi_set(warp, bus, enable);
++diff --git a/warp_ser.c b/warp_ser.c
++index 01bdf0e..4bc504d 100644
++--- a/warp_ser.c
+++++ b/warp_ser.c
++@@ -383,7 +383,10 @@ wed_ser_exit(struct wed_entry *wed)
++ {
++ 	struct wed_ser_ctrl *ser_ctrl = &wed->ser_ctrl;
++ 
++-	kthread_stop(ser_ctrl->ser_task);
+++	if (ser_ctrl->ser_task) {
+++		kthread_stop(ser_ctrl->ser_task);
+++		ser_ctrl->ser_task = NULL;
+++	}
++ 	spin_lock_init(&ser_ctrl->ser_lock);
++ 	memset(&ser_ctrl->state, 0, sizeof(ser_ctrl->state));
++ }

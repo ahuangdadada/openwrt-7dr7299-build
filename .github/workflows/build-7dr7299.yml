@@ -158,7 +158,7 @@ jobs:
           OUT_DIR="${PWD}/release-artifacts"
           mkdir -p "${OUT_DIR}"
           TARGET_DIR="${PWD}/openwrt/bin/targets/mediatek/filogic_hwifi_a73"
-          SYSUPGRADE="$(find "${TARGET_DIR}" -maxdepth 1 -name '*tplink_tl-7dr7299-v1-squashfs-sysupgrade.itb' | head -n 1)"
+          SYSUPGRADE="$(find "${TARGET_DIR}" -maxdepth 1 -name '*tplink_tl-7dr7299-v1-squashfs-sysupgrade.itb' -print -quit)"
           if [[ -z "${SYSUPGRADE}" || ! -f "${SYSUPGRADE}" ]]; then
             echo "ERROR: sysupgrade.itb not found in ${TARGET_DIR}" >&2
             ls -la "${TARGET_DIR}" || true
@@ -174,7 +174,7 @@ jobs:
             exit 1
           fi
 
-          ROOTFS_DIR="$(find "${PWD}/openwrt/build_dir" -maxdepth 2 -type d -name 'root-mediatek' | head -n 1)"
+          ROOTFS_DIR="$(find "${PWD}/openwrt/build_dir" -maxdepth 2 -type d -name 'root-mediatek' -print -quit)"
           if [[ -z "${ROOTFS_DIR}" || ! -d "${ROOTFS_DIR}" ]]; then
             echo "ERROR: Could not locate root-mediatek staging rootfs for mandatory audit!" >&2
             exit 1
@@ -206,23 +206,26 @@ jobs:
           grep -q "packet_steering='1'" "${ROOTFS_DIR}/etc/uci-defaults/zzz-7dr7299-rps"
           grep -Fq '^[0-9]+:$' "${ROOTFS_DIR}/sbin/smp.sh"
           grep -aqF 'entry stride mismatch' "${ROOTFS_DIR}"/lib/modules/*/mt_wifi.ko
-          IWINFO_UTILS="$(find "${PWD}/openwrt/build_dir" -path '*/libiwinfo*/iwinfo_utils.c' | head -n 1)"
-          WSYS_SRC="$(find "${PWD}/openwrt/build_dir" -path '*/wlan_hwifi/wsys.c' | head -n 1)"
+          grep -aqF '/etc/wireless/l1profile.dat' "${ROOTFS_DIR}"/usr/lib/libiwinfo.so*
+          IWINFO_UTILS="$(find "${PWD}/openwrt/build_dir" -name 'iwinfo_utils.c' -print -quit)"
+          WSYS_SRC="$(find "${PWD}/openwrt/build_dir" -path '*/wlan_hwifi/wsys.c' -print -quit)"
           test -n "${IWINFO_UTILS}" && grep -q '0x7992' "${IWINFO_UTILS}"
           test -n "${WSYS_SRC}" && grep -Fq '!entry->sys_idx' "${WSYS_SRC}"
-          echo "Rootfs runtime-lock & V5 mt_wifi7/mt_hwifi/iwinfo/smp checks PASSED."
+          grep -aqF 'ioremap failed for wed_idx' "${ROOTFS_DIR}"/lib/modules/*/mtk_warp.ko
+          grep -Fq 'hnat_quiesce_for_hwifi' "${ROOTFS_DIR}/sbin/mtwifi_cfg"
+          echo "Rootfs runtime-lock & V6 mt_wifi7/mt_hwifi/warp/mtwifi-cfg/iwinfo/smp checks PASSED."
 
           cp "${TARGET_DIR}"/*tplink_tl-7dr7299-v1* "${OUT_DIR}/"
           cp "${PWD}/openwrt/.config" "${OUT_DIR}/config.buildinfo"
           (cd "${OUT_DIR}" && sha256sum * > sha256sums.txt)
           cat "${OUT_DIR}/sha256sums.txt"
           echo "size_mib=${SIZE_MIB}" >> "$GITHUB_OUTPUT"
-          echo "tag_name=7dr7299-6.6.159-v5-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=7dr7299-6.6.159-v6-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tl-7dr7299-v1-v5-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
+          name: tl-7dr7299-v1-v6-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
           path: release-artifacts/
           retention-days: 30
 
@@ -231,13 +234,15 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ steps.audit.outputs.tag_name }}
-          name: "TL-7DR7299 v1 · 6.6.159 V5 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
+          name: "TL-7DR7299 v1 · 6.6.159 V6 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
           body: |
-            ### Build Summary (V5 · Full mt_wifi7/mt_hwifi Event Hardening + LuCI Fast iwinfo + SMP Fix)
+            ### Build Summary (V6 · Zero-Disconnect Wi-Fi Reload + WARP/mt_wifi7/mt_hwifi Hardening + Fast LuCI)
             - **Device**: TP-Link TL-7DR7299 v1 (GSW `swconfig`, RTL8261D 10G + RTL8372N 4x2.5G/10G SFP+)
             - **Upstream**: `padavanonly/immortalwrt-mt798x-6.6` @ `${{ env.UPSTREAM_SHA }}` (Linux `6.6.159`)
             - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (rootfs SHA256 verified, `TESTMODE` stripped, WTBL GTK/PMF `980-070` & BMC WED skip `070`)
-            - **V4/V5 Critical Fixes**:
+            - **V4/V5/V6 Critical Fixes**:
+              - `mtwifi-cfg` (`010`): quiesce `mtkhnat` (`hook_toggle=0` + IPv6 HNAT off + 300ms drain) before `mtk_hwifi` teardown and restore HNAT + `mtk-qos` + `smp.sh` afterward, preventing WED0/WDMA0 reset from stalling Frame Engine / triggering 31s `mtk-wdt` reboot during live Wi-Fi reload.
+              - `warp` (`009` / `065`): stop `wed_ser_task` via idempotent `wed_ser_exit()` before bus/WDMA reset in `warp_remove()`, add NULL/bounds guards and 100us reset pulse with barriers in `warp_wo_reset()`, and release OF/reset refs + yield in `warp_woctrl.c` polling loops.
               - `mt_wifi7` (`006` / `990`): hardened `UniEventAllStaUnsolicitHandler` (multi-STA softirq panic fix), `UniEventPerStaUnsolicitHandler`, `UniEventStaRecUnsolicitHandler`, `UniEventPSSyncHandler`, `UniEventMldUnsolicitHandler`, `uni_event_rro_del_chk`, `uni_event_mlr_fsm_update`, `UniEventGBand256QamProbeResult`, and `UniEventGetRuRaInfo` against length underflow, TID/WCID out-of-bounds, and stride mismatch.
               - `mt_hwifi` (`008` / `140`): guarded NULL `entry->sys_idx` dereference in `mtk_wsys_mld_sta_entry_alloc()` and added `pskb_may_pull()` / `wo_txd->len` bounds checks in `_wed_tx_mcu_queue()`.
               - `iwinfo` (`007` / `123`): fixed 5.2s LuCI `getWirelessDevices` stall (16 MiB SPI-NAND `Factory` `MAP_LOCKED` reads per refresh) by checking `/etc/wireless/l1profile.dat` first and matching ARM64 little-endian MTK EEPROM magic (`0x7992` etc.).

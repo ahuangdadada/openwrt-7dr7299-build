@@ -49,7 +49,9 @@ for patch in \
   005-mt_hwifi-drop-testmode-fw.patch \
   006-mt_wifi7-harden-all-sta-unsolicit-event-bounds.patch \
   007-iwinfo-mtk-fast-l1profile-and-mtd-le.patch \
-  008-mt_hwifi-harden-wsys-and-wed-mcu-bounds.patch; do
+  008-mt_hwifi-harden-wsys-and-wed-mcu-bounds.patch \
+  009-warp-fix-reload-teardown-wo-reset-and-ser-order.patch \
+  010-mtwifi-cfg-quiesce-hnat-on-hwifi-reload.patch; do
   echo "Applying ${patch} ..."
   git apply --check "${REPO_ROOT}/patches/${patch}"
   git apply "${REPO_ROOT}/patches/${patch}"
@@ -168,6 +170,10 @@ test -f package/network/utils/iwinfo/patches/123-iwinfo-mtk-fast-l1profile-and-m
   echo "ERROR: iwinfo 123 fast-l1profile/MTD-LE patch missing!" >&2; exit 1; }
 test -f package/mtk/drivers/mt_hwifi/patches/140-mt_hwifi-harden-wsys-and-wed-mcu-bounds.patch || {
   echo "ERROR: mt_hwifi 140 wsys/wed bounds patch missing!" >&2; exit 1; }
+test -f package/mtk/drivers/warp/patches/065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch || {
+  echo "ERROR: warp 065 reload teardown/WO-reset patch missing!" >&2; exit 1; }
+grep -Fq 'hnat_quiesce_for_hwifi' package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg || {
+  echo "ERROR: mtwifi-cfg HNAT quiesce patch missing!" >&2; exit 1; }
 
-echo "Pre-build V5 configuration & patch audit PASSED."
+echo "Pre-build V6 configuration & patch audit PASSED."
 popd >/dev/null
