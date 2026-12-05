@@ -1,16 +1,26 @@
+diff --git a/package/mtk/applications/mtk-smp/files/smp.sh b/package/mtk/applications/mtk-smp/files/smp.sh
+index 298c6626..fab8bf52 100755
 --- a/package/mtk/applications/mtk-smp/files/smp.sh
 +++ b/package/mtk/applications/mtk-smp/files/smp.sh
-@@ -132,33 +132,33 @@
+@@ -117,6 +117,7 @@ MT7990_whnat()
+ 	eth_rx2=223
+ 	eth_rx3=224
+ 	usb_irq="204 205"
++	ccif_wo_irq=243
+ 	if [ -d "/proc/warp_ctrl/warp0" ]; then
+ 		wifi1_irq=237
+ 		wifi2_irq=238
+@@ -132,35 +133,35 @@ MT7990_whnat()
  	# CPU#_RPS="add binding interface name here"
  	dbg "[MT7990_whnat]"
  	if [ "$num_of_wifi" = "0" ]; then
 -		CPU0_AFFINITY="$wifi1_irq $eth_rx0"
 -		CPU1_AFFINITY="$wifi2_irq $eth_rx1"
-+		CPU0_AFFINITY="$eth_rx0"
-+		CPU1_AFFINITY="$wifi1_irq $eth_rx1"
++		CPU0_AFFINITY="$eth_rx0 $ccif_wo_irq"
++		CPU1_AFFINITY="$eth_rx1"
  		CPU2_AFFINITY="$eth_tx $eth_rx2"
 -		CPU3_AFFINITY="$eth_rx3 $usb_irq"
-+		CPU3_AFFINITY="$wifi2_irq $eth_rx3 $usb_irq"
++		CPU3_AFFINITY="$wifi1_irq $wifi2_irq $eth_rx3 $usb_irq"
  
  		CPU0_RPS=""
  		CPU1_RPS="$ethif1 $ethif2 $ethif3"
@@ -19,34 +29,50 @@
  	elif [ "$num_of_wifi" = "1" ]; then
 -		CPU0_AFFINITY="$wifi1_irq $eth_rx0"
 -		CPU1_AFFINITY="$wifi2_irq $eth_rx1"
-+		CPU0_AFFINITY="$eth_rx0"
-+		CPU1_AFFINITY="$wifi1_irq $eth_rx1"
++		CPU0_AFFINITY="$eth_rx0 $ccif_wo_irq"
++		CPU1_AFFINITY="$eth_rx1"
  		CPU2_AFFINITY="$eth_tx $eth_rx2"
 -		CPU3_AFFINITY="$eth_rx3 $usb_irq"
-+		CPU3_AFFINITY="$wifi2_irq $eth_rx3 $usb_irq"
++		CPU3_AFFINITY="$wifi1_irq $wifi2_irq $eth_rx3 $usb_irq"
  
 -		CPU0_RPS="                $wifi1 $wifi1_apcli0"
 -		CPU1_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi1_apcli0"
 -		CPU2_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi1_apcli0"
-+		CPU0_RPS="                $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
-+		CPU1_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
-+		CPU2_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
- 		CPU3_RPS="$ethif1 $ethif2 $ethif3"
+-		CPU3_RPS="$ethif1 $ethif2 $ethif3"
++		CPU0_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0 ra1 ra2 ra3 rai1 rai2 rai3"
++		CPU1_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0 ra1 ra2 ra3 rai1 rai2 rai3"
++		CPU2_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0 ra1 ra2 ra3 rai1 rai2 rai3"
++		CPU3_RPS=""
  	elif [ "$num_of_wifi" = "2" ]; then
 -		CPU0_AFFINITY="$wifi1_irq $eth_rx0"
 -		CPU1_AFFINITY="$wifi2_irq $eth_rx1"
-+		CPU0_AFFINITY="$eth_rx0"
-+		CPU1_AFFINITY="$wifi1_irq $eth_rx1"
++		CPU0_AFFINITY="$eth_rx0 $ccif_wo_irq"
++		CPU1_AFFINITY="$eth_rx1"
  		CPU2_AFFINITY="$eth_tx $eth_rx2"
 -		CPU3_AFFINITY="$eth_rx3 $usb_irq"
-+		CPU3_AFFINITY="$wifi2_irq $eth_rx3 $usb_irq"
++		CPU3_AFFINITY="$wifi1_irq $wifi2_irq $eth_rx3 $usb_irq"
  
- 		CPU0_RPS="                $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
- 		CPU1_RPS="$ethif1 $ethif2 $ethif3  $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
- 		CPU2_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
- 		CPU3_RPS="$ethif1 $ethif2 $ethif3"
+-		CPU0_RPS="                $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
+-		CPU1_RPS="$ethif1 $ethif2 $ethif3  $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
+-		CPU2_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0"
+-		CPU3_RPS="$ethif1 $ethif2 $ethif3"
++		CPU0_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0 ra1 ra2 ra3 rai1 rai2 rai3"
++		CPU1_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0 ra1 ra2 ra3 rai1 rai2 rai3"
++		CPU2_RPS="$ethif1 $ethif2 $ethif3 $wifi1 $wifi2 $wifi1_apcli0 $wifi2_apcli0 ra1 ra2 ra3 rai1 rai2 rai3"
++		CPU3_RPS=""
  	elif [ "$num_of_wifi" = "3" ]; then
-@@ -942,7 +942,7 @@
+ 		CPU0_AFFINITY="$wifi1_irq $eth_rx0"
+ 		CPU1_AFFINITY="$wifi2_irq $eth_rx1"
+@@ -831,7 +832,7 @@ get_wifi_if_name()
+ 	dbg2 "\$wifi2=$wifi2"
+ 	dbg2 "\$wifi3=$wifi3"
+ 
+-	RPS_IF_LIST="$RPS_IF_LIST $wifi1 $wifi2 $wifi3"
++	RPS_IF_LIST="$RPS_IF_LIST $wifi1 $wifi2 $wifi3 ra1 ra2 ra3 rai1 rai2 rai3"
+ 
+ 	gen_vifs_to_rps_if "wifi1_apcli" 1
+ 	gen_vifs_to_rps_if "wifi2_apcli" 1
+@@ -942,7 +943,7 @@ get_virtual_irq()
  {
  	PHY_POS=`expr $NUM_OF_CPU + 3` #physical irq # position in /proc/interrups may vary with the number of CPU up
  	target_phy_irq=$1

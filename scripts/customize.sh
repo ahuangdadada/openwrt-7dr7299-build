@@ -51,7 +51,9 @@ for patch in \
   007-iwinfo-mtk-fast-l1profile-and-mtd-le.patch \
   008-mt_hwifi-harden-wsys-and-wed-mcu-bounds.patch \
   009-warp-fix-reload-teardown-wo-reset-and-ser-order.patch \
-  010-mtwifi-cfg-quiesce-hnat-on-hwifi-reload.patch; do
+  010-mtwifi-cfg-quiesce-hnat-on-hwifi-reload.patch \
+  011-kernel-fix-eth-ser-and-hnat-wdma-localout.patch \
+  012-userspace-fix-rps-hotplug-qos-turboacc-mtwifi-luci.patch; do
   echo "Applying ${patch} ..."
   git apply --check "${REPO_ROOT}/patches/${patch}"
   git apply "${REPO_ROOT}/patches/${patch}"
@@ -151,6 +153,10 @@ grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y$' target/linux/mediatek/filo
   echo "ERROR: Kernel CPUFreq default governor is not performance!" >&2; exit 1; }
 grep -q '^# CONFIG_DEBUG_INFO is not set$' target/linux/mediatek/filogic_hwifi_a73/config-6.6 || {
   echo "ERROR: Kernel DEBUG_INFO is still enabled!" >&2; exit 1; }
+grep -q '^CONFIG_HZ_250=y$' target/linux/mediatek/filogic_hwifi_a73/config-6.6 || {
+  echo "ERROR: Kernel HZ_250 is not enabled!" >&2; exit 1; }
+grep -q '^CONFIG_PREEMPT_VOLUNTARY=y$' target/linux/mediatek/filogic_hwifi_a73/config-6.6 || {
+  echo "ERROR: Kernel PREEMPT_VOLUNTARY is not enabled!" >&2; exit 1; }
 grep -q "option governor0 'performance'" "${OPENWRT_DIR}/files/etc/config/cpufreq" || {
   echo "ERROR: files/etc/config/cpufreq performance lock missing!" >&2; exit 1; }
 grep -q "packet_steering='1'" "${OPENWRT_DIR}/files/etc/uci-defaults/zzz-7dr7299-rps" || {
@@ -159,8 +165,10 @@ test -x "${OPENWRT_DIR}/files/root/crash-archive.sh" && sh -n "${OPENWRT_DIR}/fi
   echo "ERROR: files/root/crash-archive.sh missing, non-executable, or invalid shell syntax!" >&2; exit 1; }
 test -x "${OPENWRT_DIR}/files/etc/uci-defaults/zzz-7dr7299-hardening" && sh -n "${OPENWRT_DIR}/files/etc/uci-defaults/zzz-7dr7299-hardening" || {
   echo "ERROR: files/etc/uci-defaults/zzz-7dr7299-hardening missing, non-executable, or invalid shell syntax!" >&2; exit 1; }
-grep -c 'CPU1_AFFINITY="\$wifi1_irq \$eth_rx1"' package/mtk/applications/mtk-smp/files/smp.sh | grep -q '^3$' || {
-  echo "ERROR: mtk-smp IRQ balance patch must cover num_of_wifi=0/1/2 (expected 3 matches)!" >&2; exit 1; }
+grep -c 'CPU3_AFFINITY="\$wifi1_irq \$wifi2_irq \$eth_rx3 \$usb_irq"' package/mtk/applications/mtk-smp/files/smp.sh | grep -q '^3$' || {
+  echo "ERROR: mtk-smp IRQ balance patch must isolate WED IRQ onto CPU3 for num_of_wifi=0/1/2 (expected 3 matches)!" >&2; exit 1; }
+grep -Fq 'ccif_wo_irq=243' package/mtk/applications/mtk-smp/files/smp.sh || {
+  echo "ERROR: mtk-smp ccif_wo_irq binding missing!" >&2; exit 1; }
 grep -Fq '^[0-9]+:$' package/mtk/applications/mtk-smp/files/smp.sh || {
   echo "ERROR: mtk-smp get_virtual_irq colon regex fix missing!" >&2; exit 1; }
 grep -q "option fastpath_mh_eth_hnat_bind_rate '30'" package/mtk/applications/luci-app-turboacc-mtk/root/etc/config/turboacc || {
@@ -184,6 +192,18 @@ grep -qxF '065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch' package/mt
   echo "ERROR: warp patches/series missing 065 entry!" >&2; exit 1; }
 grep -Fq 'hnat_quiesce_for_hwifi' package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg || {
   echo "ERROR: mtwifi-cfg HNAT quiesce patch missing!" >&2; exit 1; }
+grep -Fq 'HNAT_LOCK_FILE' package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg || {
+  echo "ERROR: mtwifi-cfg HNAT flock mutex patch missing!" >&2; exit 1; }
+test -f target/linux/mediatek/vendor-patches-6.6/99994-net-ethernet-mtk-eth-hnat-ser-wdma-localout-fixes.patch || {
+  echo "ERROR: kernel 99994 eth SER / hnat WDMA / local_out patch missing!" >&2; exit 1; }
+grep -Fq '"iface"' target/linux/mediatek/filogic_hwifi_a73/base-files/etc/hotplug.d/iface/30-ext-devices-rps-setting || {
+  echo "ERROR: 30-ext-devices-rps-setting iface storm guard missing!" >&2; exit 1; }
+grep -q '^START=92$' package/mtk/applications/mtk-qos/files/mtk_qos.init || {
+  echo "ERROR: mtk_qos START=92 ordering fix missing!" >&2; exit 1; }
+grep -Fq '0x10000' package/mtk/applications/luci-app-mtk-online-hosts/htdocs/luci-static/resources/view/status/mtk_online_hosts.js || {
+  echo "ERROR: mtk_online_hosts.js IPv6 hostid 0x10000 fix missing!" >&2; exit 1; }
+grep -q '^CCKTxStream=0$' package/mtk/drivers/wifi-profile/files/mt7992/mt7992.b1.dat || {
+  echo "ERROR: mt7992.b1.dat CCKTxStream=0 fix missing!" >&2; exit 1; }
 
-echo "Pre-build V6 configuration & patch audit PASSED."
+echo "Pre-build V6.3 configuration & patch audit PASSED."
 popd >/dev/null

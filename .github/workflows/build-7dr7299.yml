@@ -214,6 +214,10 @@ jobs:
           audit_check "zzz-7dr7299-hardening present" test -x "${ROOTFS_DIR}/etc/uci-defaults/zzz-7dr7299-hardening"
           audit_check "crash-archive.sh present" test -x "${ROOTFS_DIR}/root/crash-archive.sh"
           audit_check "smp.sh IRQ regex fix" grep -Fq '^[0-9]+:$' "${ROOTFS_DIR}/sbin/smp.sh"
+          audit_check "smp.sh WED CPU3 isolation" grep -Fq 'ccif_wo_irq=243' "${ROOTFS_DIR}/sbin/smp.sh"
+          audit_check "30-ext-devices-rps iface guard" grep -Fq '"iface"' "${ROOTFS_DIR}/etc/hotplug.d/iface/30-ext-devices-rps-setting"
+          audit_check "mtk_qos START=92" grep -q '^START=92$' "${ROOTFS_DIR}/etc/init.d/mtk_qos"
+          audit_check "mtk_online_hosts 0x10000 fix" grep -Fq '0x10000' "${ROOTFS_DIR}/www/luci-static/resources/view/status/mtk_online_hosts.js"
           audit_check "mt_wifi.ko 990 bounds patch" grep -aqF 'entry stride mismatch' "${ROOTFS_DIR}"/lib/modules/*/mt_wifi.ko
           audit_check "libiwinfo.so l1profile path" grep -aqF '/etc/wireless/l1profile.dat' "${ROOTFS_DIR}"/usr/lib/libiwinfo.so*
           IWINFO_UTILS="$(find "${PWD}/openwrt/build_dir" -path '*/libiwinfo*/iwinfo_utils.c' -print -quit)"
@@ -223,8 +227,8 @@ jobs:
           audit_check "mt_hwifi/wlan_hwifi/wsys.c found (${WSYS_SRC:-none})" test -n "${WSYS_SRC}"
           audit_check "mt_hwifi wsys.c NULL sys_idx guard" grep -Fq '!entry->sys_idx' "${WSYS_SRC}"
           audit_check "mtk_warp.ko 065 WO reset/SER patch" grep -aqF 'ioremap failed for wed_idx' "${ROOTFS_DIR}"/lib/modules/*/mtk_warp.ko
-          audit_check "mtwifi_cfg HNAT quiesce patch" grep -Fq 'hnat_quiesce_for_hwifi' "${ROOTFS_DIR}/sbin/mtwifi_cfg"
-          echo "Rootfs runtime-lock & V6 mt_wifi7/mt_hwifi/warp/mtwifi-cfg/iwinfo/smp checks PASSED."
+          audit_check "mtwifi_cfg HNAT quiesce & flock patch" grep -Fq 'HNAT_LOCK_FILE' "${ROOTFS_DIR}/sbin/mtwifi_cfg"
+          echo "Rootfs runtime-lock & V6.3 kernel/mt_wifi7/mt_hwifi/warp/mtwifi-cfg/iwinfo/smp/qos checks PASSED."
 
           cp "${TARGET_DIR}"/*tplink_tl-7dr7299-v1* "${OUT_DIR}/"
           cp "${PWD}/openwrt/.config" "${OUT_DIR}/config.buildinfo"
@@ -251,8 +255,10 @@ jobs:
             - **Device**: TP-Link TL-7DR7299 v1 (GSW `swconfig`, RTL8261D 10G + RTL8372N 4x2.5G/10G SFP+)
             - **Upstream**: `padavanonly/immortalwrt-mt798x-6.6` @ `${{ env.UPSTREAM_SHA }}` (Linux `6.6.159`)
             - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (rootfs SHA256 verified, `TESTMODE` stripped, WTBL GTK/PMF `980-070` & BMC WED skip `070`)
-            - **V4/V5/V6 Critical Fixes**:
-              - `mtwifi-cfg` (`010`): quiesce `mtkhnat` (`hook_toggle=0` + IPv6 HNAT off + 300ms drain) before `mtk_hwifi` teardown and restore HNAT + `mtk-qos` + `smp.sh` afterward, preventing WED0/WDMA0 reset from stalling Frame Engine / triggering 31s `mtk-wdt` reboot during live Wi-Fi reload.
+            - **V4/V5/V6/V6.3 Critical Fixes**:
+              - `kernel` (`002`, `011` / `99994`): enable `CONFIG_HZ_250` + `CONFIG_PREEMPT_VOLUNTARY` + `CONFIG_NF_CONNTRACK_ACCT`; fix inverted ADMA hang predicate (`cdma_rxfsm ==`) in `mtk_eth_soc.c`; preserve `hnat_set_wdma_pse_port_state`/`hnat_get_wdma_*` across `hook_toggle=0` (clearing only in `hnat_remove()`); exclude `IS_WHNAT` interfaces in `mtk_hnat_br_nf_local_out()`.
+              - `smp` & `userspace` (`003`, `012`): isolate `mt7992-wed` IRQ (237) onto CPU3, pin `ccif_wo_isr` (243) onto CPU0, spread `eth*`/`rai*`/`ra*` RPS across CPU0-2 (including `ra1..3`/`rai1..3`), stop `30-ext-devices-rps-setting` `iface` restart storms, order `mtk_qos` (`START=92`) after `turboacc` + ignore `wg*`, remove redundant `turboacc` stop flash commit, deduplicate `mtwifi_utils.uc` `save_profile()` + sort `list_netdevs()`, fix `mtk_online_hosts.js` IPv6 `hostid` (`* 0x10000`), and fix `CCKTxStream=0` in `mt7992.b0/b1.dat`.
+              - `mtwifi-cfg` (`010`): coordinate `mtkhnat` quiesce/restore under `/var/lock/mtk-hnat-qdma.lock` (released before `mtk-qos reload`/`smp.sh`), guard empty MAC in `is_dbdc_inited()`, preventing WED0/WDMA0 reset from stalling Frame Engine / triggering 31s `mtk-wdt` reboot during live Wi-Fi reload.
               - `warp` (`009` / `065`): stop `wed_ser_task` via idempotent `wed_ser_exit()` before bus/WDMA reset in `warp_remove()`, add NULL/bounds guards and 100us reset pulse with barriers in `warp_wo_reset()`, and release OF/reset refs + yield in `warp_woctrl.c` polling loops.
               - `mt_wifi7` (`006` / `990`): hardened `UniEventAllStaUnsolicitHandler` (multi-STA softirq panic fix), `UniEventPerStaUnsolicitHandler`, `UniEventStaRecUnsolicitHandler`, `UniEventPSSyncHandler`, `UniEventMldUnsolicitHandler`, `uni_event_rro_del_chk`, `uni_event_mlr_fsm_update`, `UniEventGBand256QamProbeResult`, and `UniEventGetRuRaInfo` against length underflow, TID/WCID out-of-bounds, and stride mismatch.
               - `mt_hwifi` (`008` / `140`): guarded NULL `entry->sys_idx` dereference in `mtk_wsys_mld_sta_entry_alloc()` and added `pskb_may_pull()` / `wo_txd->len` bounds checks in `_wed_tx_mcu_queue()`.

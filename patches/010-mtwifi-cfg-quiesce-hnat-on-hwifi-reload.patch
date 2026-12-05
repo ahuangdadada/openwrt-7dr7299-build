@@ -1,13 +1,14 @@
 diff --git a/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg b/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg
-index 996a90b..584518a 100755
+index 996a90ba..ad358674 100755
 --- a/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg
 +++ b/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg
-@@ -38,6 +38,97 @@ let defs = require("mtwifi_defs");
+@@ -38,6 +38,116 @@ let defs = require("mtwifi_defs");
  
  let l1dat = l1parser.load_l1_profile(l1parser.L1_DAT_PATH);
  
 +const HNAT_HOOK_TOGGLE = "/sys/kernel/debug/hnat/hook_toggle";
 +const HNAT_SETTING = "/sys/kernel/debug/hnat/hnat_setting";
++const HNAT_LOCK_FILE = "/var/lock/mtk-hnat-qdma.lock";
 +
 +function read_text_trim(path) {
 +	let f = fs.open(path, "r");
@@ -76,13 +77,18 @@ index 996a90b..584518a 100755
 +		if (bind_rate != null)
 +			write_text(HNAT_SETTING, "11 " + bind_rate + "\n");
 +	}
-+	if (utils.exists("/usr/sbin/mtk-qos"))
-+		utils.exec(["/usr/sbin/mtk-qos", "reload"]);
-+	if (utils.exists("/sbin/smp.sh"))
-+		utils.exec(["/sbin/smp.sh"]);
 +}
 +
 +function run_with_hwifi_hnat_quiesce(fn) {
++	let lock_fd = null;
++	try {
++		fs.mkdir("/var/lock");
++		lock_fd = fs.open(HNAT_LOCK_FILE, "w");
++		if (lock_fd && lock_fd.lock)
++			lock_fd.lock("x");
++	} catch (e) {
++		lock_fd = null;
++	}
 +	let hnat_quiesced = hnat_quiesce_for_hwifi();
 +	let err = null;
 +	let has_err = false;
@@ -93,6 +99,19 @@ index 996a90b..584518a 100755
 +		has_err = true;
 +	}
 +	hnat_restore_after_hwifi(hnat_quiesced);
++	if (lock_fd) {
++		try {
++			if (lock_fd.lock)
++				lock_fd.lock("u");
++			lock_fd.close();
++		} catch (e) {}
++	}
++	if (hnat_quiesced) {
++		if (utils.exists("/usr/sbin/mtk-qos"))
++			utils.exec(["/usr/sbin/mtk-qos", "reload"]);
++		if (utils.exists("/sbin/smp.sh"))
++			utils.exec(["/sbin/smp.sh"]);
++	}
 +	if (has_err)
 +		die(err);
 +}
@@ -100,7 +119,16 @@ index 996a90b..584518a 100755
  function lua_truthy(val) {
  	return val != null && val !== false;
  }
-@@ -531,7 +622,9 @@ function mtwifi_cfg_setup(argv) {
+@@ -137,7 +247,7 @@ function vif_status(ifname) {
+ 
+ function is_dbdc_inited(ifname) {
+ 	let mac = utils.read_sysfs_net(ifname, "address");
+-	if (lua_truthy(mac) && mac != "00:00:00:00:00:00")
++	if (lua_truthy(mac) && mac != "" && mac != "00:00:00:00:00:00")
+ 		return true;
+ 	return false;
+ }
+@@ -531,7 +641,9 @@ function mtwifi_cfg_setup(argv) {
  		return false;
  	}
  	if (bssid_num == 0 && apcli_num == 0) {
@@ -111,7 +139,7 @@ index 996a90b..584518a 100755
  		return true;
  	}
  	if (bssid_num > defs.max_runtime_ap) {
-@@ -1041,72 +1134,76 @@ function mtwifi_cfg_setup(argv) {
+@@ -1041,72 +1153,76 @@ function mtwifi_cfg_setup(argv) {
  		}
  	}
  

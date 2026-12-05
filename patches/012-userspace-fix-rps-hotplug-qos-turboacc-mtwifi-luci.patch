@@ -1,0 +1,130 @@
+diff --git a/package/mtk/applications/luci-app-mtk-online-hosts/htdocs/luci-static/resources/view/status/mtk_online_hosts.js b/package/mtk/applications/luci-app-mtk-online-hosts/htdocs/luci-static/resources/view/status/mtk_online_hosts.js
+index 173d8551..33289b8a 100644
+--- a/package/mtk/applications/luci-app-mtk-online-hosts/htdocs/luci-static/resources/view/status/mtk_online_hosts.js
++++ b/package/mtk/applications/luci-app-mtk-online-hosts/htdocs/luci-static/resources/view/status/mtk_online_hosts.js
+@@ -280,7 +280,7 @@ return baseclass.extend({
+ 		if (lease.macaddr)
+ 			uci.set('dhcp', cfg, 'mac', [lease.macaddr.toLowerCase()]);
+ 		if (ip6arr)
+-			uci.set('dhcp', cfg, 'hostid', (ip6arr[6] * 0xFFFF + ip6arr[7]).toString(16));
++			uci.set('dhcp', cfg, 'hostid', (ip6arr[6] * 0x10000 + ip6arr[7]).toString(16));
+ 
+ 		return uci.save()
+ 			.then(L.bind(L.ui.changes.init, L.ui.changes))
+diff --git a/package/mtk/applications/luci-app-turboacc-mtk/root/etc/init.d/turboacc b/package/mtk/applications/luci-app-turboacc-mtk/root/etc/init.d/turboacc
+index ffe31112..ba50f914 100755
+--- a/package/mtk/applications/luci-app-turboacc-mtk/root/etc/init.d/turboacc
++++ b/package/mtk/applications/luci-app-turboacc-mtk/root/etc/init.d/turboacc
+@@ -434,7 +434,6 @@ stop_service() {
+ 	if [ -z "${TURBOACC_HNAT_PATH:-}" ] && [ -x /usr/sbin/mtk-qos ]; then
+ 		/usr/sbin/mtk-qos sync >/dev/null 2>&1 || true
+ 	fi
+-	sync_fw4_defaults "0" "0" "0" || fw4_error="$TURBOACC_START_ERROR"
+ 
+ 	# clean up fast_classifier / shortcut_fe_cm if loaded
+ 	if module_loaded "fast_classifier"; then
+diff --git a/package/mtk/applications/mtk-qos/files/95-mtk-qos.hotplug b/package/mtk/applications/mtk-qos/files/95-mtk-qos.hotplug
+index 6f492d1b..87361229 100644
+--- a/package/mtk/applications/mtk-qos/files/95-mtk-qos.hotplug
++++ b/package/mtk/applications/mtk-qos/files/95-mtk-qos.hotplug
+@@ -3,7 +3,7 @@
+ 
+ [ "$ACTION" = "ifup" ] || [ "$ACTION" = "ifupdate" ] || [ "$ACTION" = "ifdown" ] || exit 0
+ case "$INTERFACE" in
+-	loopback|lan|ZeroTier*|vpn*) exit 0 ;;
++	loopback|lan|ZeroTier*|vpn*|wg*) exit 0 ;;
+ esac
+ 
+ UCI_BIN="${MTK_QOS_UCI_BIN:-uci}"
+diff --git a/package/mtk/applications/mtk-qos/files/mtk_qos.init b/package/mtk/applications/mtk-qos/files/mtk_qos.init
+index 2e7e695a..6fd7c550 100755
+--- a/package/mtk/applications/mtk-qos/files/mtk_qos.init
++++ b/package/mtk/applications/mtk-qos/files/mtk_qos.init
+@@ -1,7 +1,7 @@
+ #!/bin/sh /etc/rc.common
+ # SPDX-License-Identifier: GPL-2.0-only
+ 
+-START=55
++START=92
+ STOP=15
+ USE_PROCD=1
+ 
+diff --git a/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_utils.uc b/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_utils.uc
+index 4bdeefa1..3cd2b52a 100644
+--- a/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_utils.uc
++++ b/package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_utils.uc
+@@ -129,7 +129,7 @@ mtwifi_utils.read_sysfs_net = function(ifname, attr) {
+ 
+ mtwifi_utils.list_netdevs = function() {
+ 	let root = getenv("MTWIFI_ROOT") || getenv("MTWIFI_SYSFS_ROOT") || "";
+-	let entries = fs.lsdir(root + "/sys/class/net");
++	let entries = sort(fs.lsdir(root + "/sys/class/net") || []);
+ 	let devs = [];
+ 	if (type(entries) != "array")
+ 		return devs;
+@@ -367,9 +367,12 @@ mtwifi_utils.save_profile = function(cfgs, path) {
+ 		let found = false;
+ 		for (let item in og_items) {
+ 			if (!item.invalid && item.key == k) {
+-				item.value = v;
+-				found = true;
+-				break;
++				if (!found) {
++					item.value = v;
++					found = true;
++				} else {
++					item.skip = true;
++				}
+ 			}
+ 		}
+ 		if (!found) {
+@@ -399,6 +402,8 @@ mtwifi_utils.save_profile = function(cfgs, path) {
+ 
+ 	let write_ok = true;
+ 	for (let item in og_items) {
++		if (item.skip)
++			continue;
+ 		let line = item.invalid ? (item.key + "\n") : (item.key + "=" + item.value + "\n");
+ 		if (out.write(line) != length(line)) {
+ 			write_ok = false;
+diff --git a/package/mtk/drivers/wifi-profile/files/mt7992/mt7992.b0.dat b/package/mtk/drivers/wifi-profile/files/mt7992/mt7992.b0.dat
+index 9a5fa170..5940aef1 100644
+--- a/package/mtk/drivers/wifi-profile/files/mt7992/mt7992.b0.dat
++++ b/package/mtk/drivers/wifi-profile/files/mt7992/mt7992.b0.dat
+@@ -318,7 +318,7 @@ StreamModeMac2=
+ StreamModeMac3=
+ TGnWifiTest=0
+ ThermalRecal=0
+-CCKTxStream=4
++CCKTxStream=0
+ TWTSupport=3
+ TWTInfoFrame=1
+ TxBurst=1
+diff --git a/package/mtk/drivers/wifi-profile/files/mt7992/mt7992.b1.dat b/package/mtk/drivers/wifi-profile/files/mt7992/mt7992.b1.dat
+index 82f7c9f8..236465b0 100644
+--- a/package/mtk/drivers/wifi-profile/files/mt7992/mt7992.b1.dat
++++ b/package/mtk/drivers/wifi-profile/files/mt7992/mt7992.b1.dat
+@@ -320,7 +320,7 @@ StreamModeMac2=
+ StreamModeMac3=
+ TGnWifiTest=0
+ ThermalRecal=0
+-CCKTxStream=4
++CCKTxStream=0
+ TWTSupport=3
+ TWTInfoFrame=1
+ TxBurst=1
+diff --git a/target/linux/mediatek/filogic_hwifi_a73/base-files/etc/hotplug.d/iface/30-ext-devices-rps-setting b/target/linux/mediatek/filogic_hwifi_a73/base-files/etc/hotplug.d/iface/30-ext-devices-rps-setting
+index ac9dcda3..ee1a183b 100755
+--- a/target/linux/mediatek/filogic_hwifi_a73/base-files/etc/hotplug.d/iface/30-ext-devices-rps-setting
++++ b/target/linux/mediatek/filogic_hwifi_a73/base-files/etc/hotplug.d/iface/30-ext-devices-rps-setting
+@@ -47,6 +47,10 @@ write_sysfs_if_changed() {
+ 	echo "$target" > "$path" 2>/dev/null || true
+ }
+ 
++if [ "${SUBSYSTEM:-}" = "iface" ]; then
++	exit 0
++fi
++
+ if [ "${SUBSYSTEM:-}" = "net" ]; then
+ 	case "${INTERFACE:-}" in
+ 		eth0|eth0.*|eth1|eth1.*|hnat|hnat.*|lo|br-*|lan*|wan*|ra*|rax*|rai*|apcli*|wds*|phy*)
