@@ -3,7 +3,7 @@ new file mode 100644
 index 00000000..bf8f9fac
 --- /dev/null
 +++ b/target/linux/mediatek/vendor-patches-6.6/99994-net-ethernet-mtk-eth-hnat-ser-wdma-localout-fixes.patch
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,70 @@
 +From: ahuangdadada <ahuangdadada@users.noreply.github.com>
 +Subject: [PATCH] net: ethernet: mtk_eth_soc/mtk_hnat: fix ADMA hang predicate, WDMA PSE hook teardown, and WHNAT local_out bypass
 +
@@ -31,7 +31,7 @@ index 00000000..bf8f9fac
 + 			if (event)
 +--- a/drivers/net/ethernet/mediatek/mtk_hnat/hnat.c
 ++++ b/drivers/net/ethernet/mediatek/mtk_hnat/hnat.c
-+@@ -1148,14 +1148,18 @@ static void hnat_clear_ext_hooks(void)
++@@ -1243,9 +1243,6 @@ static void hnat_clear_ext_hooks(void)
 + 	ppe_dev_register_hook = NULL;
 + 	ppe_dev_unregister_hook = NULL;
 + 	ra_sw_nat_clear_bind_entries = NULL;
@@ -41,18 +41,20 @@ index 00000000..bf8f9fac
 + 	ppe_del_entry_by_mac = NULL;
 + #if defined(CONFIG_MEDIATEK_NETSYS_V3)
 + 	mtk_eth_hnat_unregister_hqos_ext_rx();
-+ #endif
++@@ -1253,6 +1250,13 @@ static void hnat_clear_ext_hooks(void)
++ 	mtk_eth_hnat_unregister_rx_fastpath();
 + }
-++
++ 
 ++static void hnat_clear_wdma_hooks(void)
 ++{
 ++	hnat_get_wdma_tx_port = NULL;
 ++	hnat_get_wdma_rx_port = NULL;
 ++	hnat_set_wdma_pse_port_state = NULL;
 ++}
-+ 
+++
 + int hnat_enable_hook(void)
 + {
++ 	int err;
 +@@ -1795,6 +1799,7 @@ static int hnat_remove(struct platform_device *pdev)
 + 
 + 	hnat_release_netdev();
