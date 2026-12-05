@@ -1,0 +1,344 @@
+diff --git a/package/mtk/drivers/warp/patches/066-warp-propagate-wo-recovery-errors.patch b/package/mtk/drivers/warp/patches/066-warp-propagate-wo-recovery-errors.patch
+new file mode 100644
+--- /dev/null
++++ b/package/mtk/drivers/warp/patches/066-warp-propagate-wo-recovery-errors.patch
+@@ -0,0 +1,312 @@
++diff --git a/mcu/warp_woctrl.c b/mcu/warp_woctrl.c
++--- a/mcu/warp_woctrl.c
+++++ b/mcu/warp_woctrl.c
++@@ -97,13 +97,14 @@ static int warp_woctrl_get_done_cr_value(u8 state)
++ }
++ 
++ 
++-static void warp_woctrl_send_msg_and_wait_cr(struct warp_entry *warp, u8 state)
+++static int warp_woctrl_send_msg_and_wait_cr(struct warp_entry *warp, u8 state)
++ {
++ 	struct wed_entry *wed = &warp->wed;
++ 	struct warp_msg_cmd cmd = {0};
++ 	u32 value = 0;
++ 	int done_value;
++ 	u8 wo_state = state;
+++	int ret;
++ 	bool print_once = false;
++ 	unsigned long timeout = jiffies + WOCPU_TIMEOUT;
++ 
++@@ -117,7 +118,9 @@ static void warp_woctrl_send_msg_and_wait_cr(struct warp_entry *warp, u8 state)
++ 	cmd.msg = &wo_state;
++ 	cmd.msg_len = sizeof(u8);
++ 
++-	warp_msg_send_cmd(warp->idx, &cmd);
+++	ret = warp_msg_send_cmd(warp->idx, &cmd);
+++	if (ret != WARP_OK_STATUS)
+++		return ret;
++ 
++ 	/* wait CR */
++ 	done_value = warp_woctrl_get_done_cr_value(state);
++@@ -137,6 +140,12 @@ static void warp_woctrl_send_msg_and_wait_cr(struct warp_entry *warp, u8 state)
++ 			}
++ 		} while (value != done_value && !time_after(jiffies, timeout));
++ 
+++		if (value != done_value) {
+++			warp_dbg(WARP_DBG_ERR, "%s(): WO state timed out (%u != %d)\n",
+++				 __func__, value, done_value);
+++			return WARP_FAIL_STATUS;
+++		}
+++
++ 		warp_dbg(WARP_DBG_OFF, "%s(): wocpu is ready, done_value:%d\n",
++ 			__func__, done_value);
++ 	}
++@@ -155,9 +164,10 @@ static void warp_woctrl_send_msg_and_wait_cr(struct warp_entry *warp, u8 state)
++ 		}
++ 	}
++ #endif
+++	return WARP_OK_STATUS;
++ }
++ 
++-static void warp_woctrl_kickout(struct warp_entry *warp, u8 state)
+++static int warp_woctrl_kickout(struct warp_entry *warp, u8 state)
++ {
++ 	struct wed_entry *wed = &warp->wed;
++ 	struct woif_bus *bus = &warp->woif.bus;
++@@ -198,15 +208,23 @@ static void warp_woctrl_kickout(struct warp_entry *warp, u8 state)
++ 			}
++ 		} while (value != done_value && !time_after(jiffies, timeout));
++ 
+++		if (value != done_value) {
+++			warp_dbg(WARP_DBG_ERR, "%s(): WO state timed out (%u != %d)\n",
+++				 __func__, value, done_value);
+++			return WARP_FAIL_STATUS;
+++		}
+++
++ 		warp_dbg(WARP_DBG_OFF, "%s(): wocpu is ready, done_value:%d\n",
++ 			__func__, done_value);
++ 	}
+++	return WARP_OK_STATUS;
++ }
++ 
++-static void warp_woctrl_send_msg_and_wait_rsp(struct warp_entry *warp, u8 state)
+++static int warp_woctrl_send_msg_and_wait_rsp(struct warp_entry *warp, u8 state)
++ {
++ 	struct warp_msg_cmd cmd = {0};
++ 	u8 wo_state = state;
+++	int ret;
++ 
++ 	warp_dbg(WARP_DBG_OFF, "%s(), idx: %d, state:%s\n",
++ 		__func__, warp->idx, warp_woctrl_state_to_string(state));
++@@ -219,17 +237,18 @@ static void warp_woctrl_send_msg_and_wait_rsp(struct warp_entry *warp, u8 state)
++ 	cmd.msg = &wo_state;
++ 	cmd.msg_len = sizeof(u8);
++ 
++-	warp_msg_send_cmd(warp->idx, &cmd);
++-
++-	warp_dbg(WARP_DBG_INF, "%s(): got wocpu msg response\n", __func__);
+++	ret = warp_msg_send_cmd(warp->idx, &cmd);
+++	if (ret == WARP_OK_STATUS)
+++		warp_dbg(WARP_DBG_INF, "%s(): got wocpu msg response\n", __func__);
+++	return ret;
++ }
++ 
++-static void warp_woctrl_wakeup_wo(struct warp_entry *warp, u8 state)
+++static int warp_woctrl_wakeup_wo(struct warp_entry *warp, u8 state)
++ {
++ #if (WED_HWRRO_MODE == WED_HWRRO_MODE_WOCPU)
++-	warp_woctrl_kickout(warp, state);
+++	return warp_woctrl_kickout(warp, state);
++ #else /* (WED_HWRRO_MODE == WED_HWRRO_MODE_WOCPU) */
++-	warp_woctrl_send_msg_and_wait_rsp(warp, state);
+++	return warp_woctrl_send_msg_and_wait_rsp(warp, state);
++ #endif /* (WED_HWRRO_MODE == WED_HWRRO_MODE_WOCPU) */
++ }
++ 
++@@ -273,7 +292,10 @@ static int warp_woctrl_reset_wocpu(struct warp_entry *warp)
++ 	} while (ret <= 0 && !time_after(jiffies, timeout));
++ 
++ 	if (ret <= 0) {
++-		warp_dbg(WARP_DBG_OFF, "%s(): wocpu assert timeout\n", __func__);
+++		warp_dbg(WARP_DBG_OFF, "%s(): wocpu assert status failed: %d\n", __func__, ret);
+++		ret = reset_control_deassert(rst_warp);
+++		if (ret)
+++			warp_dbg(WARP_DBG_ERR, "%s(): cannot release WO reset: %d\n", __func__, ret);
++ 		reset_control_put(rst_warp);
++ 		return WARP_FAIL_STATUS;
++ 	}
++@@ -300,17 +322,20 @@ static int warp_woctrl_enter_disable_state(struct warp_entry *warp)
++ 
++ 	if (wo_ctrl->cur_state == WO_STATE_ENABLE || wo_ctrl->cur_state == WO_STATE_WF_RESET)
++ 		/* enable -> disable */
++-		warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_DISABLE);
+++		return warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_DISABLE);
++ 	else if (wo_ctrl->cur_state == WO_STATE_GATING) {
++ 		if (wo_ctrl->prev_state == WO_STATE_DISABLE)
++-			warp_woctrl_wakeup_wo(warp, WO_STATE_DISABLE);
+++			return warp_woctrl_wakeup_wo(warp, WO_STATE_DISABLE);
++ 		else if (wo_ctrl->prev_state == WO_STATE_ENABLE) {
++ 			warp_dbg(WARP_DBG_OFF,
++ 				"%s(), warning! it will leave gating\n", __func__);
++ 
++ 			/* gating -> enable -> disable */
++-			warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_ENABLE);
++-			warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_DISABLE);
+++			int ret = warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_ENABLE);
+++
+++			if (ret != WARP_OK_STATUS)
+++				return ret;
+++			return warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_DISABLE);
++ 		}
++ 	} else {
++ 		warp_dbg(WARP_DBG_OFF, "%s(), wrong state:%s\n", __func__,
++@@ -318,7 +343,7 @@ static int warp_woctrl_enter_disable_state(struct warp_entry *warp)
++ 		return WARP_FAIL_STATUS;
++ 	}
++ 
++-	return WARP_OK_STATUS;
+++	return WARP_FAIL_STATUS;
++ }
++ 
++ static int warp_woctrl_enter_enable_state(struct warp_entry *warp)
++@@ -326,22 +351,22 @@ static int warp_woctrl_enter_enable_state(struct warp_entry *warp)
++ 	struct warp_wo_ctrl *wo_ctrl = &warp->woif.wo_ctrl;
++ 
++ 	if (wo_ctrl->cur_state == WO_STATE_DISABLE)
++-		warp_woctrl_wakeup_wo(warp, WO_STATE_ENABLE);
+++		return warp_woctrl_wakeup_wo(warp, WO_STATE_ENABLE);
++ 	else if (wo_ctrl->cur_state == WO_STATE_GATING) {
++ 		if (wo_ctrl->prev_state == WO_STATE_ENABLE)
++-			warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_ENABLE);
+++			return warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_ENABLE);
++ 		else
++ 			/* gating -> enable */
++-			warp_woctrl_wakeup_wo(warp, WO_STATE_ENABLE);
+++			return warp_woctrl_wakeup_wo(warp, WO_STATE_ENABLE);
++ 	} else if (wo_ctrl->cur_state == WO_STATE_SER_RESET)
++-		warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_ENABLE);
+++		return warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_ENABLE);
++ 	else {
++ 		warp_dbg(WARP_DBG_OFF, "%s(), wrong state:%s\n", __func__,
++ 			warp_woctrl_state_to_string(wo_ctrl->cur_state));
++ 		return WARP_FAIL_STATUS;
++ 	}
++ 
++-	return WARP_OK_STATUS;
+++	return WARP_FAIL_STATUS;
++ }
++ 
++ static int warp_woctrl_enter_halt_state(struct warp_entry *warp)
++@@ -350,26 +375,28 @@ static int warp_woctrl_enter_halt_state(struct warp_entry *warp)
++ 	int ret;
++ 
++ 	if (wo_ctrl->cur_state == WO_STATE_DISABLE)
++-		warp_woctrl_wakeup_wo(warp, WO_STATE_HALT);
+++		ret = warp_woctrl_wakeup_wo(warp, WO_STATE_HALT);
++ 	else if (wo_ctrl->cur_state == WO_STATE_ENABLE)
++-		warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_HALT);
+++		ret = warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_HALT);
++ 	else if (wo_ctrl->cur_state == WO_STATE_GATING) {
++ 		if (wo_ctrl->prev_state == WO_STATE_ENABLE) {
++ 			/* gating -> enable -> halt */
++-			warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_ENABLE);
++-			warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_HALT);
+++			ret = warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_ENABLE);
+++			if (ret == WARP_OK_STATUS)
+++				ret = warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_HALT);
++ 		} else
++ 			/* gating -> halt */
++-			warp_woctrl_wakeup_wo(warp, WO_STATE_HALT);
+++			ret = warp_woctrl_wakeup_wo(warp, WO_STATE_HALT);
++ 	} else {
++ 		warp_dbg(WARP_DBG_OFF, "%s(), wrong state:%s\n", __func__,
++ 			warp_woctrl_state_to_string(wo_ctrl->cur_state));
++ 		return WARP_FAIL_STATUS;
++ 	}
++ 
++-	ret = warp_woctrl_reset_wocpu(warp);
+++	if (ret != WARP_OK_STATUS)
+++		warp_dbg(WARP_DBG_ERR, "%s(): WO HALT command failed: %d; resetting WO\n", __func__, ret);
++ 
++-	return ret;
+++	return warp_woctrl_reset_wocpu(warp);
++ }
++ 
++ static int warp_woctrl_enter_gating_state(struct warp_entry *warp)
++@@ -377,16 +404,16 @@ static int warp_woctrl_enter_gating_state(struct warp_entry *warp)
++ 	struct warp_wo_ctrl *wo_ctrl = &warp->woif.wo_ctrl;
++ 
++ 	if (wo_ctrl->cur_state == WO_STATE_ENABLE)
++-		warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_GATING);
+++		return warp_woctrl_send_msg_and_wait_cr(warp, WO_STATE_GATING);
++ 	else if (wo_ctrl->cur_state == WO_STATE_DISABLE)
++-		warp_woctrl_wakeup_wo(warp, WO_STATE_GATING);
+++		return warp_woctrl_wakeup_wo(warp, WO_STATE_GATING);
++ 	else {
++ 		warp_dbg(WARP_DBG_OFF, "%s(), wrong state:%s\n", __func__,
++ 			warp_woctrl_state_to_string(wo_ctrl->cur_state));
++ 		return WARP_FAIL_STATUS;
++ 	}
++ 
++-	return WARP_OK_STATUS;
+++	return WARP_FAIL_STATUS;
++ }
++ 
++ static int warp_woctrl_enter_ser_reset_state(struct warp_entry *warp)
++@@ -394,14 +421,14 @@ static int warp_woctrl_enter_ser_reset_state(struct warp_entry *warp)
++ 	struct warp_wo_ctrl *wo_ctrl = &warp->woif.wo_ctrl;
++ 
++ 	if (wo_ctrl->cur_state == WO_STATE_ENABLE)
++-		warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_SER_RESET);
+++		return warp_woctrl_send_msg_and_wait_rsp(warp, WO_STATE_SER_RESET);
++ 	else {
++ 		warp_dbg(WARP_DBG_OFF, "%s(), wrong state:%s\n", __func__,
++ 			warp_woctrl_state_to_string(wo_ctrl->cur_state));
++ 		return WARP_FAIL_STATUS;
++ 	}
++ 
++-	return WARP_OK_STATUS;
+++	return WARP_FAIL_STATUS;
++ }
++ 
++ static bool warp_woctrl_sanity_check(struct warp_entry *warp, u8 state)
++@@ -503,7 +530,12 @@ void warp_woctrl_exit_state(struct warp_entry *warp, u8 state)
++ 	}
++ 
++ 	if (state == WO_STATE_HALT) {
++-		warp_fwdl(warp);
+++		int ret = warp_fwdl(warp);
+++
+++		if (ret != WARP_OK_STATUS && ret != WARP_ALREADY_DONE_STATUS) {
+++			warp_dbg(WARP_DBG_ERR, "%s(): WO firmware recovery failed: %d\n", __func__, ret);
+++			return;
+++		}
++ 		warp_woctrl_init_state(warp);
++ 		/* ToDo: set rro */
++ 	} else
++diff --git a/mcu/warp_fwdl.c b/mcu/warp_fwdl.c
++--- a/mcu/warp_fwdl.c
+++++ b/mcu/warp_fwdl.c
++@@ -508,33 +508,36 @@ int warp_fwdl(struct warp_entry *warp)
++ 	ret = fwdl_ops->fwdl_done_check(ctrl);
++ 	if (ret != 0) {
++ 		warp_dbg(WARP_DBG_ERR, "%s(): fwdl ctrl done check, no need to do again\n", __func__);
++-		goto end;
+++		return ret;
++ 	}
++ 
++ 	ret = fwdl_ops->init(ctrl, warp->idx);
++ 	if (ret != 0) {
++ 		warp_dbg(WARP_DBG_ERR, "%s(): fwdl ctrl init fail\n", __func__);
++-		goto end;
+++		goto failed;
++ 	}
++ 
++ 	ret = fwdl_ops->write_wed_idx(ctrl, &warp->wed, warp->idx);
++ 	if (ret != 0) {
++ 		warp_dbg(WARP_DBG_ERR, "%s(): write wed_idx fail\n", __func__);
++-		goto end;
+++		goto failed;
++ 	}
++ 
++ 	ret = fwdl_ops->do_fwdl(ctrl, &warp->wed, warp->idx);
++ 	if (ret != 0) {
++ 		warp_dbg(WARP_DBG_ERR, "%s(): fwdl fail\n", __func__);
++-		goto end;
+++		goto failed;
++ 	}
++ 
++ 	ret = fwdl_ops->fwdl_ready_check(ctrl, &warp->wed);
++ 	if (ret != 0) {
++ 		warp_dbg(WARP_DBG_ERR, "%s(): fwdl_ready_check fail\n", __func__);
++-		goto end;
+++		goto failed;
++ 	}
++-end:
+++	return WARP_OK_STATUS;
+++
+++failed:
+++	fwdl_ops->fwdl_clear(ctrl);
++ 	return ret;
++ }
++ 
+diff --git a/package/mtk/drivers/warp/patches/series b/package/mtk/drivers/warp/patches/series
+--- a/package/mtk/drivers/warp/patches/series
++++ b/package/mtk/drivers/warp/patches/series
+@@ -5,3 +5,4 @@
+ 050-warp-optimize-tx-hotpath-and-harden-foe-rro31.patch
+ 060-warp-v3-fix-gfp-contexts-exit-unwind-pdriver-name-and-wifi-dump.patch
+ 065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch
++066-warp-propagate-wo-recovery-errors.patch
+diff --git a/package/mtk/drivers/mt_wifi7/patches/991-mt_wifi7-fix-per-bss-admission-statistics.patch b/package/mtk/drivers/mt_wifi7/patches/991-mt_wifi7-fix-per-bss-admission-statistics.patch
+new file mode 100644
+--- /dev/null
++++ b/package/mtk/drivers/mt_wifi7/patches/991-mt_wifi7-fix-per-bss-admission-statistics.patch
+@@ -0,0 +1,14 @@
++diff --git a/mt_wifi/chip/mcu/cmm_fw_uni_event.c b/mt_wifi/chip/mcu/cmm_fw_uni_event.c
++--- a/mt_wifi/chip/mcu/cmm_fw_uni_event.c
+++++ b/mt_wifi/chip/mcu/cmm_fw_uni_event.c
++@@ -7637,8 +7637,8 @@ static VOID uni_event_parse_all_sta_txrx_adm_stat(
++ 			tx_bytes = 0;
++ 			rx_bytes = 0;
++ 			for (k = 0; k < MAX_ACCESS_CAT_NUM; k++) {
++-				tx_bytes_adm[k] += prEventResult->arTxRxAdmStatResult[Idx].au4TxBytesAdm[k];
++-				rx_bytes_adm[k] += prEventResult->arTxRxAdmStatResult[Idx].au4RxBytesAdm[k];
+++				tx_bytes_adm[k] = prEventResult->arTxRxAdmStatResult[Idx].au4TxBytesAdm[k];
+++				rx_bytes_adm[k] = prEventResult->arTxRxAdmStatResult[Idx].au4RxBytesAdm[k];
++ 				tx_bytes += prEventResult->arTxRxAdmStatResult[Idx].au4TxBytesAdm[k];
++ 				rx_bytes += prEventResult->arTxRxAdmStatResult[Idx].au4RxBytesAdm[k];
++ 			}

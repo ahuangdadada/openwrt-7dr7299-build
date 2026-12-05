@@ -1,0 +1,88 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { test } = require('node:test');
+
+const source = fs.readFileSync(process.argv[2], 'utf8');
+const helpers = source.slice(source.indexOf('const HNAT_HOOK_TOGGLE'), source.indexOf('function lua_truthy'));
+
+function fixture(options = {}) {
+	const events = [];
+	let enabled = options.enabled ?? true;
+	const filesystem = {
+		mkdir() {},
+		open(path, mode) {
+			let value;
+			return {
+				read() { return enabled ? 'enabled\n' : 'disabled\n'; },
+				write(next) { value = next; return value.length; },
+				flush() {
+					if ((options.failDisable && value === '0\n') || (options.failRestore && value === '1\n'))
+						return null;
+					if (path.endsWith('hook_toggle')) {
+						enabled = value === '1\n';
+						events.push(enabled ? 'enabled' : 'disabled');
+					}
+					return true;
+				},
+				lock(kind) { return kind !== 'x' || !options.failLock; },
+				close() {
+					if (path.endsWith('.lock')) events.push('unlocked');
+					return true;
+				}
+			};
+		}
+	};
+	const utils = { exists: () => true, syslog() {}, exec(argv) {
+		events.push(argv[0]);
+		return argv[0].endsWith('mtk-qos') && options.failQos ? 1 : 0;
+	} };
+	const run = new Function('fs', 'utils', 'getenv', 'trim', 'length', 'sleep', 'die', 'require', 'bool_opt',
+		helpers + '\nreturn run_with_hwifi_hnat_quiesce;')(
+		filesystem, utils, () => null, s => s.trim(), s => s.length, () => {}, err => { throw new Error(err); },
+		() => ({ cursor: () => ({ get: () => null }) }), (_, fallback) => fallback);
+	return { run, events, enabled: () => enabled };
+}
+
+test('failed buffered HNAT write blocks the wireless change', () => {
+	const { run, events, enabled } = fixture({ failDisable: true });
+	assert.throws(() => run(() => events.push('changed')), /cannot disable HNAT/);
+	assert(!events.includes('changed'));
+	assert(events.includes('unlocked'));
+	assert(enabled());
+});
+
+test('failure to acquire the lock blocks the wireless change', () => {
+	const { run, events } = fixture({ failLock: true });
+	assert.throws(() => run(() => events.push('changed')), /cannot acquire HNAT lock/);
+	assert.deepEqual(events, ['unlocked']);
+});
+
+test('restore failures are reported and release the lock', () => {
+	const { run, events } = fixture({ failRestore: true });
+	assert.throws(() => run(() => events.push('changed')), /cannot restore HNAT hook/);
+	assert.deepEqual(events, ['disabled', 'changed', 'unlocked']);
+});
+
+test('restores even when the wireless operation fails', () => {
+	const { run, events, enabled } = fixture();
+	assert.throws(() => run(() => { throw new Error('radio failure'); }), /radio failure/);
+	assert.deepEqual(events, ['disabled', 'enabled', 'unlocked', '/usr/sbin/mtk-qos', '/sbin/smp.sh']);
+	assert(enabled());
+});
+
+test('reports QoS failure after releasing the lock and attempts IRQ restore', () => {
+	const { run, events } = fixture({ failQos: true });
+	assert.throws(() => run(() => {}), /failed to reapply QoS/);
+	assert.deepEqual(events, ['disabled', 'enabled', 'unlocked', '/usr/sbin/mtk-qos', '/sbin/smp.sh']);
+});
+
+test('a previously disabled HNAT hook stays disabled', () => {
+	const { run, events, enabled } = fixture({ enabled: false });
+	run(() => events.push('changed'));
+	assert.deepEqual(events, ['changed', 'unlocked']);
+	assert(!enabled());
+});
+
+test('wireless credentials are not dumped to a diagnostic file', () => {
+	assert(!source.includes('utils.log2file('));
+});

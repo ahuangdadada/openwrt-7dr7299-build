@@ -228,19 +228,27 @@ jobs:
           audit_check "mt_hwifi wsys.c NULL sys_idx guard" grep -Fq '!entry->sys_idx' "${WSYS_SRC}"
           audit_check "mtk_warp.ko 065 WO reset/SER patch" grep -aqF 'ioremap failed for wed_idx' "${ROOTFS_DIR}"/lib/modules/*/mtk_warp.ko
           audit_check "mtwifi_cfg HNAT quiesce & flock patch" grep -Fq 'HNAT_LOCK_FILE' "${ROOTFS_DIR}/sbin/mtwifi_cfg"
-          echo "Rootfs runtime-lock & V6.3 kernel/mt_wifi7/mt_hwifi/warp/mtwifi-cfg/iwinfo/smp/qos checks PASSED."
+          if grep -q 'utils\.log2file(' "${ROOTFS_DIR}/sbin/mtwifi_cfg"; then
+            echo "ERROR: mtwifi-cfg credential diagnostics still present" >&2
+            exit 1
+          fi
+          if [[ "${PROXY_SUITE}" == "passwall" || "${PROXY_SUITE}" == "both" ]]; then
+            grep -Fq 'luci.sys.process.exec({ "/usr/bin/lua", "/usr/share/passwall/rule_update.lua"' \
+              "${ROOTFS_DIR}/usr/lib/lua/luci/controller/passwall.lua"
+          fi
+          echo "Rootfs runtime and V6.4 audit checks passed."
 
           cp "${TARGET_DIR}"/*tplink_tl-7dr7299-v1* "${OUT_DIR}/"
           cp "${PWD}/openwrt/.config" "${OUT_DIR}/config.buildinfo"
           (cd "${OUT_DIR}" && sha256sum * > sha256sums.txt)
           cat "${OUT_DIR}/sha256sums.txt"
           echo "size_mib=${SIZE_MIB}" >> "$GITHUB_OUTPUT"
-          echo "tag_name=7dr7299-6.6.159-v6-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=7dr7299-6.6.159-v6.4-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tl-7dr7299-v1-v6-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
+          name: tl-7dr7299-v1-v6.4-${{ env.BUILD_DATE }}-${{ env.UPSTREAM_SHA }}
           path: release-artifacts/
           retention-days: 30
 
@@ -249,9 +257,12 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ steps.audit.outputs.tag_name }}
-          name: "TL-7DR7299 v1 · 6.6.159 V6 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
+          name: "TL-7DR7299 v1 · 6.6.159 V6.4 (${{ env.BUILD_DATE }} / ${{ env.UPSTREAM_SHA }})"
           body: |
-            ### Build Summary (V6 · Zero-Disconnect Wi-Fi Reload + WARP/mt_wifi7/mt_hwifi Hardening + Fast LuCI)
+            ### V6.4 Build Summary
+            - Wi-Fi setup validates HNAT state and lock operations, propagates failures, skips verified no-op reconfiguration, and removes config dumps containing credentials.
+            - WARP reports WO recovery failures, releases timed-out resets, and keeps failed firmware downloads retryable. MT7992 per-BSS admission statistics account for each station once.
+            - LuCI fixes scan refresh, Wi-Fi uplink selection, DHCPv6 host IDs, and overview recovery. PassWall validates rule selections before starting its updater directly.
             - **Device**: TP-Link TL-7DR7299 v1 (GSW `swconfig`, RTL8261D 10G + RTL8372N 4x2.5G/10G SFP+)
             - **Upstream**: `padavanonly/immortalwrt-mt798x-6.6` @ `${{ env.UPSTREAM_SHA }}` (Linux `6.6.159`)
             - **MT7992 FW**: `BE7200-20260310` = `${{ env.USE_NEW_FW }}` (rootfs SHA256 verified, `TESTMODE` stripped, WTBL GTK/PMF `980-070` & BMC WED skip `070`)

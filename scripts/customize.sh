@@ -53,11 +53,34 @@ for patch in \
   009-warp-fix-reload-teardown-wo-reset-and-ser-order.patch \
   010-mtwifi-cfg-quiesce-hnat-on-hwifi-reload.patch \
   011-kernel-fix-eth-ser-and-hnat-wdma-localout.patch \
-  012-userspace-fix-rps-hotplug-qos-turboacc-mtwifi-luci.patch; do
+  012-userspace-fix-rps-hotplug-qos-turboacc-mtwifi-luci.patch \
+  013-kernel-fix-wo-recovery-and-sta-accounting.patch \
+  014-mtwifi-validate-hnat-and-stop-credential-logging.patch; do
   echo "Applying ${patch} ..."
   git apply --check "${REPO_ROOT}/patches/${patch}"
   git apply "${REPO_ROOT}/patches/${patch}"
 done
+
+mtwifi_views="package/mtk/applications/luci-app-mtwifi-cfg/htdocs/luci-static/resources/view"
+mtk_status_views="package/mtk/applications/luci-app-mtk-online-hosts/htdocs/luci-static/resources/view/status"
+dhcp_view="feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/40_dhcp.js"
+for view in \
+  "${mtwifi_views}/network/mtwifi.js" \
+  "${mtwifi_views}/status/mtwifi_channel_analysis.js" \
+  "${mtk_status_views}/mtk_index.js" \
+  "${mtk_status_views}/mtk_online_hosts.js" \
+  "${dhcp_view}"; do
+  node "${REPO_ROOT}/scripts/fix-luci-regressions.cjs" "${view}"
+done
+
+if [[ "${PROXY_SUITE}" == "passwall" || "${PROXY_SUITE}" == "both" ]]; then
+  mapfile -t passwall_controllers < <(find feeds package -type f -path '*/luasrc/controller/passwall.lua')
+  if [[ "${#passwall_controllers[@]}" -ne 1 ]]; then
+    echo "ERROR: Expected exactly one PassWall controller in the build sources" >&2
+    exit 1
+  fi
+  node "${REPO_ROOT}/scripts/fix-passwall-rule-update.cjs" "${passwall_controllers[0]}"
+fi
 
 echo "=== [3/5] Install custom rootfs overlay (umask 022) ==="
 if [[ -d "${REPO_ROOT}/files" ]]; then
@@ -190,10 +213,9 @@ test -f package/mtk/drivers/warp/patches/065-warp-fix-reload-teardown-wo-reset-a
   echo "ERROR: warp 065 reload teardown/WO-reset patch missing!" >&2; exit 1; }
 grep -qxF '065-warp-fix-reload-teardown-wo-reset-and-ser-order.patch' package/mtk/drivers/warp/patches/series || {
   echo "ERROR: warp patches/series missing 065 entry!" >&2; exit 1; }
-grep -Fq 'hnat_quiesce_for_hwifi' package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg || {
-  echo "ERROR: mtwifi-cfg HNAT quiesce patch missing!" >&2; exit 1; }
-grep -Fq 'HNAT_LOCK_FILE' package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg || {
-  echo "ERROR: mtwifi-cfg HNAT flock mutex patch missing!" >&2; exit 1; }
+grep -qxF '066-warp-propagate-wo-recovery-errors.patch' package/mtk/drivers/warp/patches/series || {
+  echo "ERROR: warp patches/series missing 066 entry!" >&2; exit 1; }
+node "${REPO_ROOT}/tests/mtwifi-hnat.test.cjs" package/mtk/applications/mtwifi-cfg/files/mtwifi-cfg/mtwifi_cfg
 test -f target/linux/mediatek/vendor-patches-6.6/99994-net-ethernet-mtk-eth-hnat-ser-wdma-localout-fixes.patch || {
   echo "ERROR: kernel 99994 eth SER / hnat WDMA / local_out patch missing!" >&2; exit 1; }
 grep -Fq '"iface"' target/linux/mediatek/filogic_hwifi_a73/base-files/etc/hotplug.d/iface/30-ext-devices-rps-setting || {
