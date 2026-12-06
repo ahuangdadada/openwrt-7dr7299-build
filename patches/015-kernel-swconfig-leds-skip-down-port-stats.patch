@@ -1,0 +1,57 @@
+diff --git a/target/linux/generic/files/drivers/net/phy/swconfig_leds.c b/target/linux/generic/files/drivers/net/phy/swconfig_leds.c
+index 62ddda3..e66bb34 100644
+--- a/target/linux/generic/files/drivers/net/phy/swconfig_leds.c
++++ b/target/linux/generic/files/drivers/net/phy/swconfig_leds.c
+@@ -17,7 +17,8 @@
+ #include <linux/device.h>
+ #include <linux/workqueue.h>
+ 
+-#define SWCONFIG_LED_TIMER_INTERVAL	(HZ / 10)
++#define SWCONFIG_LED_TIMER_INTERVAL	(HZ / 4)
++#define SWCONFIG_LED_IDLE_INTERVAL	HZ
+ #define SWCONFIG_LED_NUM_PORTS		32
+ 
+ #define SWCONFIG_LED_PORT_SPEED_NA	0x01	/* unknown speed */
+@@ -109,8 +110,9 @@ swconfig_trig_update_port_mask(struct led_trigger *trigger)
+ 	sw_trig->port_mask = port_mask;
+ 
+ 	if (port_mask)
+-		schedule_delayed_work(&sw_trig->sw_led_work,
+-				      SWCONFIG_LED_TIMER_INTERVAL);
++		queue_delayed_work(system_power_efficient_wq,
++				   &sw_trig->sw_led_work,
++				   SWCONFIG_LED_TIMER_INTERVAL);
+ 	else
+ 		cancel_delayed_work_sync(&sw_trig->sw_led_work);
+ }
+@@ -500,13 +502,16 @@ swconfig_led_work_func(struct work_struct *work)
+ 			}
+ 		}
+ 
+-		if (swdev->ops->get_port_stats) {
++		if ((link & port_bit) && swdev->ops->get_port_stats) {
+ 			struct switch_port_stats port_stats;
+ 
+ 			memset(&port_stats, '\0', sizeof(port_stats));
+ 			swdev->ops->get_port_stats(swdev, i, &port_stats);
+ 			sw_trig->port_tx_traffic[i] = port_stats.tx_bytes;
+ 			sw_trig->port_rx_traffic[i] = port_stats.rx_bytes;
++		} else {
++			sw_trig->port_tx_traffic[i] = 0;
++			sw_trig->port_rx_traffic[i] = 0;
+ 		}
+ 	}
+ 
+@@ -514,8 +519,10 @@ swconfig_led_work_func(struct work_struct *work)
+ 
+ 	swconfig_trig_update_leds(sw_trig);
+ 
+-	schedule_delayed_work(&sw_trig->sw_led_work,
+-			      SWCONFIG_LED_TIMER_INTERVAL);
++	queue_delayed_work(system_power_efficient_wq,
++			   &sw_trig->sw_led_work,
++			   link ? SWCONFIG_LED_TIMER_INTERVAL :
++				  SWCONFIG_LED_IDLE_INTERVAL);
+ }
+ 
+ static int
