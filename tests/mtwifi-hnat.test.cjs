@@ -8,6 +8,9 @@ const helpers = source.slice(source.indexOf('const HNAT_HOOK_TOGGLE'), source.in
 function fixture(options = {}) {
 	const events = [];
 	let enabled = options.enabled ?? true;
+	const whnatWrites = [];
+	const netdevs = options.netdevs ?? ['eth0', 'ra0', 'rai0'];
+	const netFlags = options.netFlags ?? { eth0: '0x1003', ra0: '0x1002', rai0: '0x1003' };
 	const filesystem = {
 		mkdir() {},
 		open(path, mode) {
@@ -21,6 +24,8 @@ function fixture(options = {}) {
 					if (path.endsWith('hook_toggle')) {
 						enabled = value === '1\n';
 						events.push(enabled ? 'enabled' : 'disabled');
+					} else if (path.endsWith('whnat_interface')) {
+						whnatWrites.push(value.trim());
 					}
 					return true;
 				},
@@ -32,15 +37,22 @@ function fixture(options = {}) {
 			};
 		}
 	};
-	const utils = { exists: () => true, syslog() {}, exec(argv) {
-		events.push(argv[0]);
-		return argv[0].endsWith('mtk-qos') && options.failQos ? 1 : 0;
-	} };
-	const run = new Function('fs', 'utils', 'getenv', 'trim', 'length', 'sleep', 'die', 'require', 'type',
+	const utils = {
+		exists: () => true,
+		syslog() {},
+		list_netdevs: () => netdevs,
+		read_sysfs_net: (vif, attr) => (attr === 'flags' ? netFlags[vif] ?? null : null),
+		exec(argv) {
+			events.push(argv[0]);
+			return argv[0].endsWith('mtk-qos') && options.failQos ? 1 : 0;
+		}
+	};
+	const run = new Function('fs', 'utils', 'getenv', 'trim', 'length', 'sleep', 'die', 'require', 'type', 'match', 'int',
 		helpers + '\nreturn run_with_hwifi_hnat_quiesce;')(
 		filesystem, utils, () => null, s => s.trim(), s => s.length, () => {}, err => { throw new Error(err); },
-		() => ({ cursor: () => ({ get: () => null }) }), v => (typeof v === 'boolean' ? 'bool' : typeof v));
-	return { run, events, enabled: () => enabled };
+		() => ({ cursor: () => ({ get: () => null }) }), v => (typeof v === 'boolean' ? 'bool' : typeof v),
+		(s, re) => re.exec(s), v => Number.parseInt(v, 0));
+	return { run, events, whnatWrites, enabled: () => enabled };
 }
 
 test('failed buffered HNAT write blocks the wireless change', () => {
@@ -81,6 +93,12 @@ test('a previously disabled HNAT hook stays disabled', () => {
 	run(() => events.push('changed'));
 	assert.deepEqual(events, ['changed', 'unlocked']);
 	assert(!enabled());
+});
+
+test('restore re-registers UP wireless interfaces into whnat_interface', () => {
+	const { run, whnatWrites } = fixture();
+	run(() => {});
+	assert.deepEqual(whnatWrites, ['rai0 1']);
 });
 
 test('wireless credentials are not dumped to a diagnostic file', () => {
