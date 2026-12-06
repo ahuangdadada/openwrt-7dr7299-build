@@ -36,10 +36,10 @@ function fixture(options = {}) {
 		events.push(argv[0]);
 		return argv[0].endsWith('mtk-qos') && options.failQos ? 1 : 0;
 	} };
-	const run = new Function('fs', 'utils', 'getenv', 'trim', 'length', 'sleep', 'die', 'require', 'bool_opt',
+	const run = new Function('fs', 'utils', 'getenv', 'trim', 'length', 'sleep', 'die', 'require', 'type',
 		helpers + '\nreturn run_with_hwifi_hnat_quiesce;')(
 		filesystem, utils, () => null, s => s.trim(), s => s.length, () => {}, err => { throw new Error(err); },
-		() => ({ cursor: () => ({ get: () => null }) }), (_, fallback) => fallback);
+		() => ({ cursor: () => ({ get: () => null }) }), v => (typeof v === 'boolean' ? 'bool' : typeof v));
 	return { run, events, enabled: () => enabled };
 }
 
@@ -85,4 +85,37 @@ test('a previously disabled HNAT hook stays disabled', () => {
 
 test('wireless credentials are not dumped to a diagnostic file', () => {
 	assert(!source.includes('utils.log2file('));
+});
+
+test('no top-level function calls a later-declared function (ucode has no hoisting)', () => {
+	const lines = source.split(/\r?\n/);
+	const declLine = new Map();
+	for (let i = 0; i < lines.length; i++) {
+		const m = /^function\s+([A-Za-z_]\w*)\s*\(/.exec(lines[i]);
+		if (m) declLine.set(m[1], i + 1);
+	}
+	assert(declLine.size > 0, 'expected top-level function declarations');
+
+	const violations = [];
+	let currentFn = null;
+	let currentDecl = 0;
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
+		const m = /^function\s+([A-Za-z_]\w*)\s*\(/.exec(line);
+		if (m) {
+			currentFn = m[1];
+			currentDecl = i + 1;
+			continue;
+		}
+		if (!currentFn) continue;
+		const code = line.replace(/\/\/.*$/, '').replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '');
+		for (const call of code.matchAll(/(?<![.\w])([A-Za-z_]\w*)\s*\(/g)) {
+			const callee = call[1];
+			const calleeLine = declLine.get(callee);
+			if (calleeLine && calleeLine > currentDecl) {
+				violations.push(`${currentFn}() at line ${i + 1} calls ${callee}() declared later at line ${calleeLine}`);
+			}
+		}
+	}
+	assert.deepEqual(violations, []);
 });

@@ -13,8 +13,9 @@ fi
 if [ -f /root/crash-archive.sh ]; then
 	chmod 0700 /root/crash-archive.sh
 
-	if [ -f /etc/sysupgrade.conf ]; then
-		grep -qxF '/root/crash-archive.sh' /etc/sysupgrade.conf || echo '/root/crash-archive.sh' >> /etc/sysupgrade.conf
+	# Do not keep /root/crash-archive.sh in sysupgrade.conf so ROM updates take effect across flashes
+	if [ -f /etc/sysupgrade.conf ] && grep -qxF '/root/crash-archive.sh' /etc/sysupgrade.conf; then
+		grep -vxF '/root/crash-archive.sh' /etc/sysupgrade.conf > /etc/sysupgrade.conf.tmp && mv /etc/sysupgrade.conf.tmp /etc/sysupgrade.conf || rm -f /etc/sysupgrade.conf.tmp
 	fi
 
 	if [ -f /etc/rc.local ] && ! grep -qF '/root/crash-archive.sh' /etc/rc.local; then
